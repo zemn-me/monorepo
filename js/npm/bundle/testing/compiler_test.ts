@@ -13845,6 +13845,10 @@ test('nested tuple parameters preserve element contracts and positional reads', 
 		`
 		type Pair=readonly [number,string];
 		type Row=readonly [number,Pair];
+		type Generic<T>=readonly [number,readonly [T,string]];
+		export function pick<T>([a,[b,c]]:Generic<T>):T{return b}
+		export function read(row:Generic<boolean>):boolean{return pick(row)}
+		export function collect<T>(rows:Generic<T>[]){return rows.map(([a,[b,c]])=>b)}
 		export function nested([a,[b,c]]:[number,readonly [number,string]]){return b+c.length+a}
 		export function wider([a,[b,c]]:readonly [number|boolean,Pair]){return b+c.length}
 		export function narrower(input:Row){return wider(input)}
@@ -13869,11 +13873,23 @@ test('nested tuple parameters preserve element contracts and positional reads', 
 		);
 		assert.ok(js.includes('function(): !Iterator<E>'));
 		assert.ok(js.includes('function(number): (E|undefined)'));
+		assert.ok(
+			js.includes(
+				'@param {(!ReadonlyArray<(number|!ReadonlyArray<(string|T)>)>|!'
+			)
+		);
+		assert.ok(
+			js.includes(
+				'function(!ReadonlyArray<(number|!ReadonlyArray<(string|boolean)>)>): boolean'
+			)
+		);
 		assert.ok(js.includes('this.pop'));
 		assert.ok(js.includes('@type {{publicName: string}}'));
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
+		assert.equal(mod.read([1, [true, 'ok']]), true);
+		assert.deepEqual(mod.collect([[1, [false, 'ok']]]), [false]);
 		assert.equal(mod.unpack([1, [2, 'ok']]), 5);
 		assert.equal(mod.nested([1, [2, 'ok']]), 5);
 		assert.equal(mod.narrower([1, [2, 'ok']]), 4);
@@ -14285,6 +14301,35 @@ test('fresh empty callbacks use the matching array branch of a contextually type
 				'?',
 			]
 		);
+	}
+});
+
+test('an inferred const retains the populated array element in fresh fallback callbacks', async () => {
+	const file = join(dir, 'calendar.ts');
+	writeFileSync(
+		file,
+		`
+ type CalendarEvent={start:Date,end:Date,busy:boolean};
+ type Future<T>=<A,B,C>(then:(value:T)=>A,loading:()=>B,error:()=>C)=>A|B|C;
+ export function list(calendarBatches:Future<readonly (readonly CalendarEvent[])[]>){
+   const events=calendarBatches(value=>value.flat(),()=>[],()=>[]);
+   return events.map(e=>e.busy);
+ }
+ function fixed<C>(a:()=>C,b:(v:C)=>number):C|string[]{b(a());return a()}
+ export function use(){const items=fixed(()=>[],(n:readonly number[])=>n.length);return items.length}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/calendar.js'), 'utf8');
+		const elements = [
+			...js.matchAll(/@return \{!Array<([^>]+)>\} \*\/ \(\) => \[\]/g),
+		].map(m => m[1]);
+		assert.deepEqual(elements, [
+			'{start: !Date, end: !Date, busy: boolean}',
+			'{start: !Date, end: !Date, busy: boolean}',
+			'?',
+		]);
 	}
 });
 
@@ -14776,5 +14821,38 @@ test('in guards select a concrete receiver without duplicating dictionary casts'
 			43
 		);
 		assert.equal(mod.method({ name: 'other' }), 'other');
+	}
+});
+
+test('mutual identity maps protect the original payload and each growing wrapper', async () => {
+	const file = join(dir, 'identity_maps.ts');
+	writeFileSync(
+		file,
+		`
+ type First<T extends Record<string,unknown>> = {[K in keyof T]:T[K]} & {next?:Second<{holder:T}>}
+ type Second<T extends Record<string,unknown>> = {[K in keyof T]:T[K]} & {next?:First<{root:T}>}
+ type Entry={publicField:number}
+ export function mutual(x:First<Entry>){return x}
+ export function nested(x:First<Entry>){return x.next?.next?.root.holder.publicField}
+ export function expose(x:First<Entry>){return JSON.stringify(x)}
+ export function build():First<Entry>{return {publicField:1,next:{holder:{publicField:2},next:{root:{holder:{publicField:3}}}}}}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/identity_maps.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of ['publicField', 'holder', 'root', 'next'])
+			assert.ok(manifest.properties.includes(key));
+		assert.ok(js.includes('root: {holder: {publicField: number}}'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.nested(mod.mutual(mod.build())), 3);
+		assert.deepEqual(JSON.parse(mod.expose(mod.build())).next.next, {
+			root: { holder: { publicField: 3 } },
+		});
 	}
 });

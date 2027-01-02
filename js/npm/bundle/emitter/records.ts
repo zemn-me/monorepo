@@ -148,19 +148,31 @@ function recordBranches(type: Type, checker: Checker) {
 	let shape = isInterfaceDeclaration(decl)
 		? !decl.heritageClauses?.length && decl
 		: isTypeLiteralNode(decl.type) && decl.type;
-	// A primitive mapped row contributes names from the input, but no
-	// additional recursive edges. Follow the explicit fields alongside it.
+	// A primitive mapping contributes no recursive edges. A direct
+	// T[K] over keyof T only exposes values already protected by walking
+	// the payload and each of its checked wrappers.
 	if (isTypeAliasDeclaration(decl) && isIntersectionTypeNode(decl.type)) {
 		for (const part of decl.type.types) {
-			if (!shape && isTypeLiteralNode(part)) shape = part;
-			else if (
-				!isMappedTypeNode(part) ||
-				part.nameType ||
-				!part.type ||
-				!(
-					checker.getTypeAtLocation(part.type).flags &
-					TypeFlags.Primitive
-				)
+			if (!shape && isTypeLiteralNode(part)) {
+				shape = part;
+				continue;
+			}
+			if (!isMappedTypeNode(part) || part.nameType || !part.type) return;
+			const value = checker.getTypeAtLocation(part.type);
+			if (value.flags & TypeFlags.Primitive) continue;
+			const param = checker.getTypeAtLocation(
+				decl.typeParameters[0]!.name
+			);
+			const key = checker.getTypeAtLocation(part.typeParameter.name);
+			const domain = key.isTypeParameter()
+				? key.getConstraint()
+				: undefined;
+			if (
+				!domain?.isIndexType() ||
+				domain.getTarget().id !== param.id ||
+				!value.isIndexedAccessType() ||
+				value.getObjectType().id !== param.id ||
+				value.getIndexType().id !== key.id
 			)
 				return;
 		}

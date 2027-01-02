@@ -128,7 +128,7 @@ function typeRegistry() {
 	return {
 		shapes: new Map<number, string>(),
 		projections: new Map<number, Map<MemberSlot, string>>(),
-		indexedMethods: new WeakMap<Node, boolean>(),
+		instanceCalls: new WeakMap<Node, boolean>(),
 		ambient: new Map<number, string>(),
 		structural: new Map<string, string>(),
 	};
@@ -2839,7 +2839,7 @@ function typePrinter(
 		callType(
 			call: CallExpression,
 			type: Type,
-			keyed: boolean,
+			instantiate: boolean,
 			signatures: readonly Signature[],
 			templates: readonly string[]
 		) {
@@ -2848,7 +2848,8 @@ function typePrinter(
 			// array as its first element. Restore positions only at the call.
 			const captured =
 				capturedTypes.has(type.id) && signatures.length === 1;
-			if (!keyed && !captured && !signatures.some(tupleRest)) return;
+			if (!instantiate && !captured && !signatures.some(tupleRest))
+				return;
 			const sig = checker.getResolvedSignature(call);
 			if (!sig) return;
 			// A receiver can already have specialized the class signature.
@@ -2859,7 +2860,7 @@ function typePrinter(
 			// Closure treats a cast with an explicit this type as a detached call.
 			if (!isIdentifier(call.expression) && sig.getThisParameter())
 				return;
-			if (!keyed && !tupleRest(target)) {
+			if (!instantiate && !tupleRest(target)) {
 				// A captured callback may be read through an alias, an object member,
 				// or a generic factory result. The type identity survives those reads.
 				if (
@@ -3421,7 +3422,9 @@ function validationLayer(typed: ReturnType<typeof typedFields>) {
 
 // A fallback returning [] often infers never[], even when its call produces
 // T[] | never[] in a context expecting readonly T[]. Closure has no never
-// element type. Use T[] only when both the sibling and context agree on T.
+// element type. Use T[] when the context agrees or the union alone determines
+// the type of an inferred const. In the latter case never[] adds no
+// element types and widening to the other branch preserves the union.
 function emptyFallback(checker: Checker, fn: Node, result: Type) {
 	if (
 		!isArrowFunction(fn) ||
@@ -3448,13 +3451,26 @@ function emptyFallback(checker: Checker, fn: Node, result: Type) {
 	)
 		return;
 	const context = checker.getContextualType(call);
-	if (
-		!context?.isTypeReference() ||
-		!checker.isArrayType(context) ||
-		checker.getTypeArguments(context)[0]!.id !==
-			checker.getTypeArguments(other)[0]!.id
-	)
-		return;
+	if (context) {
+		if (
+			!context.isTypeReference() ||
+			!checker.isArrayType(context) ||
+			checker.getTypeArguments(context)[0]!.id !==
+				checker.getTypeArguments(other)[0]!.id
+		)
+			return;
+	} else {
+		const decl = call.parent;
+		if (
+			!isVariableDeclaration(decl) ||
+			decl.initializer !== call ||
+			decl.type ||
+			!isIdentifier(decl.name) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			checker.getTypeAtLocation(decl.name).id !== resultType.id
+		)
+			return;
+	}
 	// Two unrelated callbacks can both infer the same never[] type. Verify
 	// the parameter's own result is a branch of the uninstantiated union.
 	const signatures = checker.getSignaturesOfType(
@@ -4055,17 +4071,21 @@ function annotate(
 					row
 				);
 				if (
-					!templates.length &&
 					!parameter.dotDotDotToken &&
 					sourceType.isTupleType() &&
 					isArrayBindingPattern(parameter.name)
 				) {
 					const bindings = nestedBindings(parameter.name);
 					if (bindings) {
-						type = patternType(
+						// The array arm lets Closure infer T for callers without a resolved signature.
+						const view = patternType(
 							type,
 							sourceType.getTarget().readonly
 						);
+						type =
+							templates.length && view !== type
+								? '(' + type + '|' + view + ')'
+								: view;
 						for (const entry of bindings) parameters.add(entry);
 					}
 				}
@@ -4496,42 +4516,46 @@ function annotate(
 			);
 			// A method may be called before its receiver appears in any
 			// emitted type. Consult the declaration, independent of file order.
-			const keyed = signatures.some(s => {
+			const instantiate = signatures.some(s => {
 				if (!s.getTypeParameters().length) return false;
 				const decl = s.declaration?.resolve();
-				if (
-					!decl ||
-					!(
-						isMethodSignatureDeclaration(decl) ||
-						isMethodDeclaration(decl)
-					)
-				)
-					return false;
-				const known = registry.indexedMethods.get(decl);
+				if (!decl || !isFunctionLike(decl)) return false;
+				const known = registry.instanceCalls.get(decl);
 				if (known !== undefined) return known;
+				// Closure infers the whole element union for a template in one tuple slot.
 				const result =
-					checker
-						.getSignatureFromDeclaration(decl)
-						?.getTypeParameters()
-						.some(p => {
-							const bound = p.getConstraint();
-							return (
-								bound?.isIndexType() &&
-								bound.getTarget().isTypeParameter()
-							);
-						}) ?? false;
-				registry.indexedMethods.set(decl, result);
+					decl.parameters.some(
+						p =>
+							isParameterDeclaration(p) &&
+							!p.dotDotDotToken &&
+							isArrayBindingPattern(p.name) &&
+							nestedBindings(p.name)
+					) ||
+					((isMethodSignatureDeclaration(decl) ||
+						isMethodDeclaration(decl)) &&
+						(checker
+							.getSignatureFromDeclaration(decl)
+							?.getTypeParameters()
+							.some(p => {
+								const bound = p.getConstraint();
+								return (
+									bound?.isIndexType() &&
+									bound.getTarget().isTypeParameter()
+								);
+							}) ??
+							false));
+				registry.instanceCalls.set(decl, result);
 				return result;
 			});
 			// Casting the method itself can detach an explicit receiver or
 			// interrupt an optional chain. Keep the original invocation intact.
-			const castKeyedResult =
-				keyed &&
+			const castInstanceResult =
+				instantiate &&
 				(!!(statement.flags & NodeFlags.OptionalChain) ||
 					(!isIdentifier(expr) &&
 						signatures.some(s => s.getThisParameter())));
 			if (
-				!castKeyedResult &&
+				!castInstanceResult &&
 				(isIdentifier(expr) ||
 					(!(
 						(expr.flags | statement.flags) &
@@ -4549,7 +4573,13 @@ function annotate(
 						: undefined;
 				const t =
 					primitive ??
-					callType(statement, callee, keyed, signatures, templates);
+					callType(
+						statement,
+						callee,
+						instantiate,
+						signatures,
+						templates
+					);
 				const start = expr.getStart(source);
 				if (
 					t &&
@@ -4558,7 +4588,9 @@ function annotate(
 					// Casts on a chained receiver insert text without replacing the callee.
 					!edits.some(
 						([a, b]) =>
-							(!keyed || a !== b) && a < expr.end && start < b
+							(!instantiate || a !== b) &&
+							a < expr.end &&
+							start < b
 					)
 				)
 					edits.push(
@@ -4605,7 +4637,7 @@ function annotate(
 				)
 					? edit
 					: undefined;
-			const castResult = omitted || castKeyedResult || invocation;
+			const castResult = omitted || castInstanceResult || invocation;
 			if ((castResult || callback) && canCast(statement)) {
 				const start = statement.getStart(source),
 					end = statement.end;
