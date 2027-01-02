@@ -257,6 +257,13 @@ function typePrinter(
 					.filter(t => !(t.flags & TypeFlags.Never))
 					.map(t => nested(t, layout))
 			);
+		// NoInfer<T> restricts TypeScript inference at call sites. Its
+		// underlying value still has type T, even when T has no bound.
+		if (
+			type.isSubstitutionType() &&
+			type.getConstraint().flags & TypeFlags.Unknown
+		)
+			return nested(type.getBaseType(), layout);
 		if (type.flags & TypeFlags.Instantiable) {
 			const bound = checker.getBaseConstraintOfType(type);
 			return bound && bound.id !== type.id ? nested(bound, layout) : '?';
@@ -1194,7 +1201,9 @@ function annotate(
 	forwardingCalls(source, checker, edits, known);
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
+	let enclosing: readonly string[] = [];
 	function visit(statement: Node): void {
+		let templates = enclosing;
 		if (
 			records &&
 			(isIdentifier(statement) || isStringLiteral(statement))
@@ -1262,12 +1271,12 @@ function annotate(
 			reserveProperties(statement, checker, properties, privateNames);
 		if (isClassDeclaration(statement) && statement.typeParameters?.length) {
 			const start = statement.getStart(source);
+			const names = statement.typeParameters.map(t => t.name.text);
+			templates = [...new Set([...names, ...enclosing])];
 			edits.push([
 				start,
 				start,
-				'/** @template ' +
-					statement.typeParameters.map(t => t.name.text).join(', ') +
-					' */\n',
+				'/** @template ' + names.join(', ') + ' */\n',
 			]);
 		}
 		if (
@@ -1289,7 +1298,10 @@ function annotate(
 					? checker.getContextualType(statement)
 					: undefined;
 			const candidates = contextual
-				? checker.getSignaturesOfType(contextual, SignatureKind.Call)
+				? checker.getSignaturesOfType(
+						checker.getNonNullableType(contextual),
+						SignatureKind.Call
+					)
 				: [];
 			const generic =
 				candidates.length === 1 &&
@@ -1303,14 +1315,10 @@ function annotate(
 					.flatMap(t => t.getSymbol()?.name ?? []) ??
 				statement.typeParameters?.map(t => t.name.text) ??
 				[];
-			const templates = [
-				...own,
-				...(isClassDeclaration(statement.parent)
-					? (statement.parent.typeParameters?.map(t => t.name.text) ??
-						[])
-					: []),
-			];
-			if (own.length) tags.push(' * @template ' + own.join(', '));
+			if (own.length) {
+				templates = [...new Set([...own, ...enclosing])];
+				tags.push(' * @template ' + own.join(', '));
+			}
 			for (const [index, parameter] of statement.parameters.entries()) {
 				const name = isIdentifier(parameter.name)
 					? parameter.name.text
@@ -1379,7 +1387,12 @@ function annotate(
 				]);
 			}
 		}
-		if (properties) statement.forEachChild(visit);
+		if (properties) {
+			const previous = enclosing;
+			enclosing = templates;
+			statement.forEachChild(visit);
+			enclosing = previous;
+		}
 	}
 	source.forEachChild(visit);
 

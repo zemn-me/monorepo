@@ -11990,3 +11990,33 @@ test('Closure types retain the derived type of recursive base intersections', as
 		/@param \{(!__ccType\$\d+\$\d+<T>)\} input\s+\* @return \{\1\}/
 	);
 });
+
+test('Closure types retain enclosing function and class templates in callbacks', async () => {
+	const path = join(dir, 'enclosing.ts');
+	writeFileSync(
+		path,
+		`
+	export function select<T,S>(v:T) {return (input:S)=>v}
+	export class Store<U> { get(v:U) { return () => v } }
+	export function sibling(v:number){return v}
+	type Node = <R>(use:(v:number)=>R)=>R;
+	export function tree(): Node|null {return use=>use(1)}
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/enclosing.js'), 'utf8');
+	assert.ok(js.includes('@param {S} input @return {T}'), js);
+	assert.ok(js.includes('/** @return {U} */'), js);
+	assert.ok(js.includes('@param {number} v'), js);
+	assert.ok(
+		js.includes('@template R @param {function(number): R} use @return {R}'),
+		js
+	);
+});
+
+test('Closure types retain templates under inference-only wrappers', async () => {
+	const js = await emit(`
+	export function choose<T>(value:T, fallback:NoInfer<T>):T {return value ?? fallback}
+	`);
+	assert.ok(js.includes('@param {T} fallback'), js);
+});
