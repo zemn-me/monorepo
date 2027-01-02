@@ -331,8 +331,8 @@ importers:
         specifier: 7.56.0
         version: 7.56.0(typescript@7.1.2)
       '@pulumi/awsx':
-        specifier: 3.16.0
-        version: 3.16.0(typescript@7.1.2)
+        specifier: 3.17.0
+        version: 3.17.0(typescript@7.1.2)
       '@pulumi/dnsimple':
         specifier: 5.3.4
         version: 5.3.4(typescript@7.1.2)
@@ -2573,8 +2573,11 @@ packages:
   '@pulumi/aws@7.56.0':
     resolution: {integrity: sha512-0JsVslEueltfw1iHX2FwotXu6oztixQj8Ohg0aWuDL4xrTOlM2fBz5YCh5BRGBQXy1cTZ0kuiUykxAGxkmpG+w==}
 
-  '@pulumi/awsx@3.16.0':
-    resolution: {integrity: sha512-81QabC2+CNzBaFl4Fd7SBh90S9fV9nSpbKLojMEzJkvVodCAuriNlQcZ4B1Ms+mGegCEvwZc1GXT7USQPL1O0Q==}
+  '@pulumi/aws@7.58.0':
+    resolution: {integrity: sha512-1zfd3TlEs7c0iMCy51zpeGejYEmHKR6q9qWXwCitonNTU3xbqXs4F0NYpg0AYvMqLTZv5YkV80pgsDUZrOf/vw==}
+
+  '@pulumi/awsx@3.17.0':
+    resolution: {integrity: sha512-tyfpNGiC5bkCFx+QocAsnOOh1dQy0gQbrapaJaF46FgkZmXS2udvhS+sKdaZ13CTVDmkW3/NvJu9Q4wt+6U6vQ==}
 
   '@pulumi/command@4.5.0':
     resolution: {integrity: sha512-o1omwSERsuqsAt7jhokjpF/TOrtx60oimc9u9YdwMIHG+s4WIzLokSDzlgiQMVNVkWWypFOZyWp1Dhvi32NXgQ==}
@@ -7508,6 +7511,7 @@ packages:
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
+    deprecated: openapi-typescript is in maintenance mode, and will not be getting any new updates or security fixes. please move to an alternative package.
     hasBin: true
     peerDependencies:
       typescript: ^5.x
@@ -11450,10 +11454,19 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/awsx@3.16.0(typescript@7.1.2)':
+  '@pulumi/aws@7.58.0(typescript@7.1.2)':
+    dependencies:
+      '@pulumi/pulumi': 3.279.0(typescript@7.1.2)
+      mime: 2.6.0
+    transitivePeerDependencies:
+      - supports-color
+      - ts-node
+      - typescript
+
+  '@pulumi/awsx@3.17.0(typescript@7.1.2)':
     dependencies:
       '@aws-sdk/client-ecs': 3.1142.0
-      '@pulumi/aws': 7.56.0(typescript@7.1.2)
+      '@pulumi/aws': 7.58.0(typescript@7.1.2)
       '@pulumi/docker': 4.11.2(typescript@7.1.2)
       '@pulumi/docker-build': 0.0.14(typescript@7.1.2)
       '@pulumi/pulumi': 3.279.0(typescript@7.1.2)
