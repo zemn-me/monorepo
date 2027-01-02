@@ -151,7 +151,7 @@ type CallRow = {
 	position: number;
 	owner: number;
 	syntax: Node;
-	used?: Set<string>;
+	used?: Set<number>;
 };
 type CallCuts = {
 	calls: Map<Node, Set<number>>;
@@ -259,7 +259,7 @@ async function callCuts(
 		// An explicit this parameter has syntax but no positional slot.
 		const offset = node.parameters.length - parameters.length;
 		// The row binds both the owner and the signature's own templates.
-		// Keep the field cut for shadowed or constrained signatures.
+		// A constrained local supplies its bound until a call fixes its value.
 		const enclosing = decl.typeParameters.map(t => t.name.text);
 		const local = node.typeParameters?.map(t => t.name.text) ?? [];
 		const names = [...enclosing, ...local];
@@ -269,11 +269,8 @@ async function callCuts(
 			syntax: Node
 		): CallRow | undefined => {
 			if (
-				node.typeParameters?.some(
-					t => t.constraint || enclosing.includes(t.name.text)
-				) ||
-				(position &&
-					node.parameters[position + offset - 1]?.dotDotDotToken)
+				position &&
+				node.parameters[position + offset - 1]?.dotDotDotToken
 			)
 				return;
 			const symbol = checker.getSymbolAtLocation(decl.name);
@@ -883,7 +880,7 @@ type CallablePlan = [Method, [string, string][]];
 type RecordPlan = [
 	readonly string[],
 	[string, string, Method | null][],
-	string,
+	string[],
 ];
 
 type DeclarationPlan =
@@ -992,11 +989,18 @@ function typePrinter(
 		// Phantom slots would incorrectly distinguish structurally identical
 		// instantiations. Keep only templates mentioned by the written slot.
 		if (!row.used) {
+			// Local parameters follow owner parameters. When names overlap,
+			// the signature sees only the innermost binding. The recursive
+			// method will get its own fresh name when its signature renders.
+			const indices = new Map(row.names.map((n, i) => [n, i]));
 			row.used = new Set();
 			const pending = [row.syntax];
 			while (pending.length) {
 				const n = pending.pop()!;
-				if (isIdentifier(n)) row.used.add(n.text);
+				if (isIdentifier(n)) {
+					const i = indices.get(n.text);
+					if (i !== undefined) row.used.add(i);
+				}
 				n.forEachChild(c => {
 					pending.push(c);
 				});
@@ -1012,7 +1016,7 @@ function typePrinter(
 				const previous = context;
 				context += '|call-row:' + name;
 				bindingCallRow = true;
-				const slots = row.names.filter(n => used.has(n));
+				const slots = row.names.filter((_, i) => used.has(i));
 				record(
 					name,
 					slots,
@@ -1029,11 +1033,10 @@ function typePrinter(
 		const names = localNames;
 		localNames = enclosingNames;
 		for (const [i, arg] of actual.entries())
-			if (used.has(row.names[i]!)) args.push(yield [arg, templates]);
+			if (used.has(i)) args.push(yield [arg, templates]);
 		localNames = names;
 		for (const [i, arg] of local.entries())
-			if (used.has(row.names[actual.length + i]!))
-				args.push(yield [arg, templates]);
+			if (used.has(actual.length + i)) args.push(yield [arg, templates]);
 		const value =
 			'!' + id + (args.length ? '<' + args.join(', ') + '>' : '');
 		return row.type.isUnionType()
@@ -1115,8 +1118,13 @@ function typePrinter(
 	const indexedMembers = new Map<number, string>();
 	const indexedInputs = new Map<number, string>();
 	let localNames = new Map<number, string>();
+	// A fresh signature and the row it captures can share the same
+	// declaration symbol. Its bound may still refer to the captured type.
+	function localKey(type: Type) {
+		return bindingCallRow ? type.id : ownerKey(type);
+	}
 	function templateName(type: Type) {
-		return localNames.get(ownerKey(type)) ?? type.getSymbol()?.name;
+		return localNames.get(localKey(type)) ?? type.getSymbol()?.name;
 	}
 	function bindMethodTemplates(
 		params: readonly Type[],
@@ -1133,7 +1141,7 @@ function typePrinter(
 			while (assigned.has(name)) name += '_';
 			assigned.add(name);
 			if (localNames === prior) localNames = new Map(prior);
-			localNames.set(ownerKey(p), name);
+			localNames.set(localKey(p), name);
 		}
 		return () => {
 			localNames = prior;
@@ -1146,6 +1154,9 @@ function typePrinter(
 	// children across different unions before rendering the first sibling.
 	const sharedChildren = new Set<number>();
 	const branches = new Set<number>();
+	// Only follow references to completed data rows. Recapturing callback
+	// or projection graphs can make Closure expand recursive signatures.
+	const dataRows = new Set<string>();
 	function noteBranches(parent: Type, types: readonly Type[]) {
 		if (types.length < 2) return;
 		const seen = new Set<number>();
@@ -2766,7 +2777,7 @@ function typePrinter(
 											...collisions.values(),
 										]);
 										while (taken.has(name)) name += '_';
-										collisions.set(ownerKey(t), name);
+										collisions.set(localKey(t), name);
 									}
 									const bound =
 										checker.getBaseConstraintOfType(t);
@@ -2897,11 +2908,19 @@ function typePrinter(
 										: callEdge(sig, i + 1, parameter)) ??
 									indexedInput(parameter, sig, nested, row) ??
 									(yield* next(parameter, row));
-								if (required) {
+								// A positional default also accepts explicit undefined when
+								// a resolved signature replaces the declaration at a call.
+								const initialized =
+									node &&
+									isParameterDeclaration(node) &&
+									node.initializer;
+								if (
+									required ||
+									(initialized &&
+										!checker.isOptionalParameter(node))
+								) {
 									params.push(
-										node &&
-											isParameterDeclaration(node) &&
-											node.initializer
+										initialized
 											? union(['undefined', t])
 											: t
 									);
@@ -3187,34 +3206,19 @@ function typePrinter(
 								own,
 								slots
 							);
-							const parents = extend
-								? inherited
-										.map(
-											base =>
-												'@extends {' +
-												base.slice(1) +
-												'} '
-										)
-										.join('')
-								: '';
-							record(
-								id!,
-								scope,
-								fields,
-								parents +
-									iterationParents(
-										iterators(
-											own ??
-												checker.getPropertiesOfType(
-													target
-												)
-										),
-										scope,
-										undefined,
-										slots
-									) +
-									indexParent(target, scope, undefined, slots)
-							);
+							record(id!, scope, fields, [
+								...(extend ? inherited : []),
+								...iterationParents(
+									iterators(
+										own ??
+											checker.getPropertiesOfType(target)
+									),
+									scope,
+									undefined,
+									slots
+								),
+								...indexParent(target, scope, undefined, slots),
+							]);
 						});
 					}
 					const actual = type.isTypeReference()
@@ -3363,9 +3367,10 @@ function typePrinter(
 				if (prior) expandingMapped.set(mapped, prior);
 				else expandingMapped.delete(mapped);
 			}
-			const parent =
-				(indexed ? indexParent(type, templates, layout) : '') +
-				iterationParents(protocol, templates, layout);
+			const parent = [
+				...(indexed ? indexParent(type, templates, layout) : []),
+				...iterationParents(protocol, templates, layout),
+			];
 			detached = previous;
 			extracting = saved;
 			if (entry) delete entry.bind;
@@ -3378,11 +3383,16 @@ function typePrinter(
 				!name &&
 				templates.length &&
 				(type.isIntersectionType() ||
-					(sharedChildren.has(type.id) &&
-						(branches.has(type.id) ||
-							fields.some(([, v]) => templates.includes(v)))) ||
-					(branches.has(type.id) &&
-						fields.some(([, v]) => v.startsWith('!__ccType$')))) &&
+					(!memberBindings?.size &&
+						fields.every(
+							([, v]) =>
+								!v.includes('function(') &&
+								!v.includes('{') &&
+								!v.includes('?') &&
+								(v.match(/__cc[\w$]+/g) ?? []).every(id =>
+									dataRows.has(id)
+								)
+						))) &&
 				fields.length &&
 				fields.every(([, , method]) => !method)
 			) {
@@ -3404,6 +3414,7 @@ function typePrinter(
 						structural.set(key, id);
 						record(id, names, fields);
 					}
+					if (!type.isIntersectionType()) dataRows.add(id);
 					return '!' + id + '<' + names.join(', ') + '>';
 				}
 			}
@@ -3414,7 +3425,7 @@ function typePrinter(
 				if (
 					!name &&
 					templates.length &&
-					closedMember(parent, templates) &&
+					parent.every(base => closedMember(base, templates)) &&
 					fields.every(
 						([, value, method]) =>
 							!method && closedMember(value, templates)
@@ -3560,31 +3571,27 @@ function typePrinter(
 		layout?: RecordLayout,
 		slots?: ReadonlyMap<MemberSlot, string>
 	) {
-		return bases
-			.map(({ name, args }) => {
-				const bound =
-					slots &&
-					[...slots].find(
-						([key]) =>
-							typeof key === 'object' &&
-							'iterator' in key &&
-							!key.via &&
-							key.iterator === name
-					)?.[1];
-				const parameters = args.map((t, i) =>
-					i === 0 && bound
-						? bound
-						: print(
-								t,
-								templates,
-								i === 0 ? layout?.element() : undefined
-							)
-				);
-				return (
-					'@extends {' + name + '<' + parameters.join(', ') + '>} '
-				);
-			})
-			.join('');
+		return bases.map(({ name, args }) => {
+			const bound =
+				slots &&
+				[...slots].find(
+					([key]) =>
+						typeof key === 'object' &&
+						'iterator' in key &&
+						!key.via &&
+						key.iterator === name
+				)?.[1];
+			const parameters = args.map((t, i) =>
+				i === 0 && bound
+					? bound
+					: print(
+							t,
+							templates,
+							i === 0 ? layout?.element() : undefined
+						)
+			);
+			return name + '<' + parameters.join(', ') + '>';
+		});
 	}
 	// An inline record has no syntax for an index signature. IObject adds
 	// bracket access without dropping the stronger named properties.
@@ -3595,7 +3602,7 @@ function typePrinter(
 		slots?: ReadonlyMap<MemberSlot, string>
 	) {
 		const indices = checker.getIndexInfosOfType(type);
-		if (!indices.length) return '';
+		if (!indices.length) return [];
 		// Closure has one index slot even when TS has distinct numeric and
 		// string keys. Only a union is sound for a dynamically chosen key.
 		const keys = union(indices.map(i => print(i.keyType, templates)));
@@ -3606,13 +3613,13 @@ function typePrinter(
 					print(i.valueType, templates, layout?.element())
 			)
 		);
-		return '@extends {IObject<' + keys + ', ' + values + '>} ';
+		return ['IObject<' + keys + ', ' + values + '>'];
 	}
 	function record(
 		id: string,
 		names: readonly string[],
 		fields: readonly (readonly [string, string, Method?])[],
-		parents = ''
+		parents: string[] = []
 	) {
 		declarations.set(id, [
 			id,
@@ -4211,12 +4218,7 @@ function typePrinter(
 				['at', 'function(number): (E|undefined)'],
 			];
 			if (!readonly) fields.push(['pop', 'function(): (E|undefined)']);
-			record(
-				id,
-				['E'],
-				fields,
-				'@extends {IArrayLike<E>} @extends {ReadonlyArray<?>} '
-			);
+			record(id, ['E'], fields, ['IArrayLike<E>', 'ReadonlyArray<?>']);
 		}
 		return type.replace(/^!(?:Readonly)?Array</, '!' + id + '<');
 	}

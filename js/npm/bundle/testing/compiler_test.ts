@@ -14325,6 +14325,18 @@ test('ambient generic records share the two branches of each open row', async ()
 	}
 });
 
+test('generic rows shared through array elements preserve the leaf template', async () => {
+	const js = await emit(`
+type Pair<T> = {left:T[], right:readonly T[]}
+interface Graph<T> {root:Pair<Pair<Pair<{value:T}>>>}
+export function read(x:Graph<number>){return x.root.left[0].right[0].left[0].value}
+`);
+	assert.equal(js.match(/@type \{T\} \*\/ this\.value;/g)?.length, 1);
+	assert.equal(js.match(/this\.left;/g)?.length, 3);
+	assert.equal(js.match(/this\.right;/g)?.length, 3);
+	assert.doesNotMatch(js, /\?/);
+});
+
 test('mapped method results retain inherited indexed properties through subsequent reads', async () => {
 	writeFileSync(
 		join(dir, 'mapped_source.d.ts'),
@@ -15001,6 +15013,74 @@ export function unused(f:F<number>,g:F<number[]>){return f({x:1,next:g})}
 			/function\(!__ccType\$\d+\$\d+<string, number>\): number/
 		);
 		assert.match(js, /function\(!__ccType\$\d+\$\d+<number>\): number/);
+	}
+});
+
+test('recursive row templates respect call-local shadowing and occupied names', async () => {
+	const file = join(dir, 'shadow_row.ts');
+	writeFileSync(
+		file,
+		`
+type Box<X,Y,Z>={x:X;y:Y;next:Z}
+interface Named<T,T_>{<T>(p:Box<T,T_,Named<T[],T_[]>>):T}
+export function use(f:Named<boolean,string>,g:Named<number[],string[]>){
+ return f({next:g,x:2,y:"ok"})
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/shadow_row.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<string, number>\): number/
+		);
+		assert.match(all, /@record @template T_, T \*\//);
+		assert.match(
+			all,
+			/@template T__ @param \{!__ccType\$\d+\$\d+<!Array<T_>, T__>\} arg0 @return \{T__\}/
+		);
+	}
+});
+
+test('recursive call rows retain bounds alongside independent method templates', async () => {
+	const file = join(dir, 'bound_row.ts');
+	writeFileSync(
+		file,
+		`
+interface Step<T>{<U extends T>(p:{x:U;next:Step<U[]>}):U}
+export function run(f:Step<number>,g:Step<number[]>){return f({x:2,next:g})}
+interface Mixed<T>{<U extends string,V>(p:{x:T;y:U;z:V;next:Mixed<T[]>}):V}
+export function mix(f:Mixed<number>,g:Mixed<number[]>){return f({x:1,y:"ok",z:false,next:g})}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/bound_row.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			all,
+			/function\(!__ccType\$\d+\$\d+<!Array<U>>\): !Array<U>/
+		);
+		assert.match(
+			all,
+			/@template V_ @param \{!__ccType\$\d+\$\d+<!Array<T>, string, V_>\} arg0 @return \{V_\}/
+		);
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<number, string, boolean>\): boolean/
+		);
 	}
 });
 
@@ -19599,6 +19679,37 @@ test('named wrappers bind recursion only in the corresponding call slot', async 
 			mod.chain(() => ({ next: () => ({ label: 'kept' }) })),
 			'kept'
 		);
+	}
+});
+
+test('resolved generic calls preserve explicit undefined for defaults', async () => {
+	const file = join(dir, 'resolved_defaults.ts');
+	writeFileSync(
+		file,
+		`
+ export const first=<T extends readonly unknown[]>(i=0,x:T):T[number]=>x[i]
+ export function select<T extends readonly number[]>(f:(x:T[number],n?:number)=>number=x=>x,x:T):T[number]{return f(x[0])}
+ export function run(){return [first(undefined,['ok']).toUpperCase(),select(undefined,[3])]}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/resolved_defaults.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function\(\(undefined\|number\),!Array<string>\): string/
+		);
+		assert.match(
+			js,
+			/function\(\(undefined\|function\(number,\(undefined\|number\)=\): number\),!Array<number>\): number/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), ['OK', 3]);
 	}
 });
 

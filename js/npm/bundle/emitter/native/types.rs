@@ -57,60 +57,52 @@ impl Resolver {
         out.push_str(&text[copied..]);
         out
     }
+}
 
-    pub fn definitions(
-        &self,
-        declarations: Vec<(String, String)>,
-    ) -> Result<Vec<(String, String)>, String> {
-        // Object assignment updates a declaration without changing insertion order.
-        let mut ids = HashMap::new();
-        let mut rows = Vec::with_capacity(declarations.len());
-        for (id, text) in declarations {
-            let index = *ids.entry(id.clone()).or_insert(rows.len());
-            if index == rows.len() {
-                rows.push((id, text));
-            } else {
-                rows[index].1 = text;
-            }
+// Order checker plans before formatting. A reference in a field or in a
+// generic argument is not an inheritance edge and can point back to us.
+pub fn order(plans: Vec<crate::Plan>) -> Result<Vec<crate::Plan>, String> {
+    let mut ids = HashMap::new();
+    let mut rows = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let index = *ids.entry(plan.0.clone()).or_insert(rows.len());
+        if index == rows.len() {
+            rows.push(Some(plan));
+        } else {
+            rows[index] = Some(plan);
         }
-        let mut ordered = Vec::with_capacity(rows.len());
-        let mut active = vec![false; rows.len()];
-        let mut done = vec![false; rows.len()];
-        // Iterative postorder preserves the emitter's depth-first tie breaking
-        // without using the native call stack for deep inheritance chains.
-        let mut stack = Vec::new();
-        for root in 0..rows.len() {
-            stack.push((root, false));
-            while let Some((i, exit)) = stack.pop() {
-                if done[i] {
-                    continue;
-                }
-                let (id, text) = &rows[i];
-                if exit {
-                    ordered.push((id.clone(), self.resolve(text)));
-                    active[i] = false;
-                    done[i] = true;
-                    continue;
-                }
-                if active[i] {
-                    return Err(format!("Cyclic @extends for {id}"));
-                }
-                active[i] = true;
-                stack.push((i, true));
-                let header = text
-                    .split_once("*/")
-                    .map_or(text.as_str(), |(header, _)| header);
-                for (pos, prefix) in header.rmatch_indices("@extends {") {
-                    if let Some(parent) =
-                        generated_id(&header[pos + prefix.len()..]).and_then(|name| ids.get(name))
-                    {
-                        stack.push((*parent, false));
+    }
+    let mut active = vec![false; rows.len()];
+    let mut ordered = Vec::with_capacity(rows.len());
+    let mut stack = Vec::new();
+    for root in 0..rows.len() {
+        stack.push((root, false));
+        while let Some((i, exit)) = stack.pop() {
+            if exit {
+                ordered.push(rows[i].take().expect("active plan"));
+                active[i] = false;
+                continue;
+            }
+            let Some((id, _, record, _)) = &rows[i] else {
+                continue;
+            };
+            if active[i] {
+                return Err(format!("Cyclic @extends for {id}"));
+            }
+            active[i] = true;
+            stack.push((i, true));
+            if let Some((_, _, parents)) = record {
+                for parent in parents.iter().rev() {
+                    let base = parent.strip_prefix('!').unwrap_or(parent);
+                    let name = base.split_once('<').map_or(base, |(name, _)| name);
+                    if let Some(index) = ids.get(name) {
+                        stack.push((*index, false));
                     }
                 }
             }
         }
-        Ok(ordered)
     }
+    Ok(ordered)
 }
 
 #[cfg(test)]
@@ -139,45 +131,59 @@ mod tests {
         );
     }
 
-    fn row(n: usize, text: &str) -> (String, String) {
-        (format!("__ccType$12${n}"), text.into())
+    fn row(n: usize, parents: &[&str]) -> crate::Plan {
+        (
+            format!("__ccType$12${n}"),
+            None,
+            Some((
+                vec![],
+                vec![],
+                parents.iter().map(|p| p.to_string()).collect(),
+            )),
+            None,
+        )
     }
 
     #[test]
-    fn inheritance_orders_diamonds_and_resolves_recursive_fields() {
-        let child = row(
-            0,
-            "/** @extends {__ccType$12$2<X>} @extends {__ccType$12$1} */",
+    fn inheritance_orders_diamonds_and_ignores_recursive_arguments() {
+        let child = row(0, &["!__ccType$12$2<X>", "!__ccType$12$1"]);
+        let first = row(2, &["!__ccType$12$3"]);
+        let second = row(1, &["!__ccType$12$3"]);
+        let root = row(
+            3,
+            &[
+                "Iterable<!__ccType$12$0>",
+                "!__ccType$99$0",
+                "!__ccType$12$0suffix",
+            ],
         );
-        let first = row(2, "/** @extends {__ccType$12$3} */");
-        let second = row(1, "/** @extends {__ccType$12$3} */");
-        let root = row(3, "/** @extends {__ccType$99$0} */ /** @extends {__ccType$12$0} @type {!__ccType$12$3<X>} */");
-        let other = row(4, "/** @record */");
-        let output = resolver()
-            .definitions(vec![
-                child.clone(),
-                other.clone(),
-                second.clone(),
-                first.clone(),
-                root,
-            ])
-            .unwrap();
-        assert_eq!(output, vec![
-            row(3, "/** @extends {__ccType$99$0} */ /** @extends {__ccType$12$0} @type {!__ccType$12$3<T, Extra>} */"),
-            first, second, child, other,
-        ]);
+        let other = row(4, &[]);
+        let input = vec![
+            child.clone(),
+            other.clone(),
+            second.clone(),
+            first.clone(),
+            root.clone(),
+        ];
+        assert_eq!(
+            order(input).unwrap(),
+            vec![root, first, second, child, other]
+        );
     }
 
     #[test]
-    fn cycles_are_errors_only_for_inheritance() {
-        let a = row(1, "/** @extends {__ccType$12$2} */");
-        let b = row(2, "/** @extends {__ccType$12$1} */");
-        assert!(resolver().definitions(vec![a.clone(), b.clone()]).is_err());
-        let updated = row(1, "/** @typedef {!Array<__ccType$12$2>} */");
+    fn updates_replace_all_prior_edges() {
+        let a = row(1, &["!__ccType$12$2"]);
+        let b = row(2, &["!__ccType$12$1"]);
+        assert!(order(vec![a.clone(), b.clone()]).is_err());
+        let updated = (
+            a.0.clone(),
+            Some("!Array<__ccType$12$2>".into()),
+            None,
+            None,
+        );
         assert_eq!(
-            resolver()
-                .definitions(vec![a, b.clone(), updated.clone()])
-                .unwrap(),
+            order(vec![a, b.clone(), updated.clone()]).unwrap(),
             vec![updated, b]
         );
     }
@@ -185,9 +191,9 @@ mod tests {
     #[test]
     fn deep_inheritance_uses_an_explicit_stack() {
         let input = (0..20000)
-            .map(|n| row(n, &format!("/** @extends {{__ccType$12${}}} */", n + 1)))
+            .map(|n| row(n, &[&format!("!__ccType$12${}", n + 1)]))
             .collect();
-        let out = Resolver::new(vec![]).definitions(input).unwrap();
+        let out = order(input).unwrap();
         assert_eq!(out.len(), 20000);
         assert_eq!(out[0].0, "__ccType$12$19999");
         assert_eq!(out[19999].0, "__ccType$12$0");

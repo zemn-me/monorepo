@@ -51,7 +51,9 @@ pub fn analyze(
                 }
             }
         };
-        scan(base);
+        for parent in base {
+            scan(parent);
+        }
         for (_, value, method) in fields {
             if let Some((params, inputs, result, receiver)) = method {
                 for ty in params.iter().chain(inputs).chain([result]).chain(receiver) {
@@ -141,14 +143,14 @@ mod tests {
     fn discover_across_fields_inheritance_and_method_signatures() {
         let plans: Vec<crate::Plan> = serde_json::from_str(
             r#"[
-            ["__ccType$0$0",null,[["T"],[],"@extends {!__ccType$0$1<T>} "],null],
+            ["__ccType$0$0",null,[["T"],[],["!__ccType$0$1<T>"]],null],
             ["__ccType$0$1",null,[["T"],[
                 ["loop","!__ccType$0$0<T>",null],
                 ["f","", [["U"],["__ccProjection$2"],"__ccProjection$1","__ccProjection$3"]]
-            ],""],null],
+            ],[]],null],
             ["__ccType$0$2",null,[["T","__ccProjection$1"],[
                 ["x","{__ccProjection$2: number, y: ___ccProjection$3, z: __ccProjection$1}",null]
-            ],""],null]
+            ],[]],null]
         ]"#,
         )
         .unwrap();

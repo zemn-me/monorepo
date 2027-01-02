@@ -38,27 +38,36 @@ fn emit(
     (source, mut edits, records, projections, plans, docs, views, mut fields): Module,
 ) -> Result<Output, String> {
     views::render(&mut edits, views)?;
+    let mut plans = types::order(plans)?;
     let mut arguments = projections::analyze(&plans, records, projections);
     let mut declarations = Vec::with_capacity(plans.len());
     let mut replacements = Vec::new();
+    for (id, _, record, _) in &mut plans {
+        if let (Some(plan), Some(extra)) = (record, arguments.remove(id)) {
+            plan.0.extend(extra);
+            replacements.push((id.clone(), format!("!{id}<{}>", plan.0.join(", "))));
+        }
+    }
+    let resolver = Resolver::new(replacements);
     for (id, body, record, callable) in plans {
         let text = match (body, record, callable) {
             (Some(body), None, None) => format!("/** @typedef {{{body}}} */ var {id};"),
             (None, None, Some(signature)) => records::callable(&id, signature),
             (None, Some(mut plan), None) => {
-                if let Some(extra) = arguments.remove(&id) {
-                    plan.0.extend(extra);
-                    replacements.push((id.clone(), format!("!{id}<{}>", plan.0.join(", "))));
+                // A parent carries the same captures as a member reference.
+                // Resolve it before @extends removes the non-null prefix.
+                for base in &mut plan.2 {
+                    if base.starts_with("!__ccType$") {
+                        *base = resolver.resolve(base);
+                    }
                 }
                 records::render(&id, plan)
             }
             _ => return Err(format!("Invalid declaration plan for {id}")),
         };
-        declarations.push((id, text));
+        declarations.push((id, resolver.resolve(&text)));
     }
     docs::fill(&mut edits, docs)?;
-    let resolver = Resolver::new(replacements);
-    let declarations = resolver.definitions(declarations)?;
     for field in &mut fields {
         *field = resolver.resolve(field);
     }
@@ -107,6 +116,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn derived_records_capture_their_bases_before_rendering() {
+        let module: Module = serde_json::from_str(
+            r#"[
+        "",[],["__ccType$0$0","__ccType$0$1"],["__ccProjection$1"],
+        [
+        ["__ccType$0$0",null,[["T"],[],["!__ccType$0$1<T>"]],null],
+        ["__ccType$0$1",null,[["T"],[["item","__ccProjection$1",null]],[]],null]
+        ],[],[],[]]"#,
+        )
+        .unwrap();
+        let (_, _, declarations, _) = emit(module).unwrap();
+        assert_eq!(declarations[0].0, "__ccType$0$1");
+        assert!(declarations[1].1.contains(
+            "@extends {__ccType$0$1<T, __ccProjection$1>} @template T, __ccProjection$1"
+        ));
+    }
+
+    #[test]
     fn later_record_captures_reach_earlier_typedefs_and_signatures() {
         let module: Module = serde_json::from_str(
             r#"[
@@ -114,7 +141,7 @@ mod tests {
             [
               ["__ccType$0$0","(!__ccType$0$1<T>|undefined)",null,null],
               ["__ccType$0$2",null,null,[[["T"],["!__ccType$0$1<T>"],"T","Date"],[]]],
-              ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null],["x","__ccProjection$1",null],["y","__ccProjection$2",null]],""],null]
+              ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null],["x","__ccProjection$1",null],["y","__ccProjection$2",null]],[]],null]
             ], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], ["!__ccType$0$1<T>"]
         ]"#,
         )

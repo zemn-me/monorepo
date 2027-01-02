@@ -5,7 +5,7 @@ type Method = (Vec<String>, Vec<String>, String, Option<String>);
 type Bindings = Vec<(String, String)>;
 pub type Callable = (Method, Bindings);
 type Field = (String, String, Option<Method>);
-pub type Record = (Vec<String>, Vec<Field>, String);
+pub type Record = (Vec<String>, Vec<Field>, Vec<String>);
 
 // A method captures templates from its enclosing record. A standalone
 // generic signature may instead bind lazy recursive alternatives by name.
@@ -42,6 +42,10 @@ pub fn callable(id: &str, (method, bindings): Callable) -> String {
 }
 
 pub fn render(id: &str, (names, fields, parents): Record) -> String {
+    let parents = parents
+        .iter()
+        .map(|base| format!("@extends {{{}}} ", base.strip_prefix('!').unwrap_or(base)))
+        .collect::<String>();
     let template = if names.is_empty() {
         String::new()
     } else {
@@ -117,14 +121,14 @@ mod tests {
             ["\"a-b\"","T",null],
             ["\"call me\"","?",[["V"],[],"T",null]],
             ["$id","number",null]
-          ], "@extends {Parent<T>} "
+          ], ["!Parent<T>", "Iterable<U>"]
         ]"#,
         )
         .unwrap();
         assert_eq!(
             render("R", record),
             concat!(
-                "/** @record @extends {Parent<T>} @template T, U */ function R() {\n",
+                "/** @record @extends {Parent<T>} @extends {Iterable<U>} @template T, U */ function R() {\n",
                 "/** @type {(!R<T, U>|undefined)} */ this.next;\n",
                 "/** @type {number} */ this.$id;\n",
                 "}\n",
@@ -138,7 +142,7 @@ mod tests {
     #[test]
     fn preserve_escaped_utf16_keys() {
         let field = (r#""\ud800""#.into(), "string".into(), None);
-        let text = render("R", (vec![], vec![field], String::new()));
+        let text = render("R", (vec![], vec![field], vec![]));
         assert!(text.contains(r#"get "\ud800"()"#));
     }
 
