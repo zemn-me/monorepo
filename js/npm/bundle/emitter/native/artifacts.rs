@@ -1,7 +1,7 @@
 //! Keep type declarations outside the checker snapshot and the runtime
 //! module graph. npm consumes them with the module, Remix shares them
 //! across independently compiled routes through the manifest.
-use crate::{maps, Bindings};
+use crate::{maps, Bindings, Edit};
 use std::{
     collections::HashMap,
     fs,
@@ -13,14 +13,21 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 // Property spellings may include lone UTF-16 surrogates. Retain the
 // checker's escaped JSON so they survive without conversion to UTF-8.
 pub type Metadata = (String, String, String, Option<String>);
-pub type Module = (String, String, String, maps::Request);
+type JavaScript = (String, String, String, String);
+pub type Module = (String, String, String, JavaScript);
+
+struct Annotations {
+    spans: Vec<maps::Edit>,
+    fields: Vec<maps::Field>,
+    definitions: Bindings,
+}
 
 pub struct Artifacts {
     directory: PathBuf,
     remix: bool,
     modules: Bindings,
     shared: Bindings,
-    local: HashMap<String, Bindings>,
+    local: HashMap<String, Annotations>,
 }
 
 // Keep checker order, including dependencies before their consumers.
@@ -92,21 +99,55 @@ impl Artifacts {
             local: HashMap::new(),
         }
     }
-    pub fn register(&mut self, file: String, definitions: Bindings) {
+    // A tentative checker layout is replaced by the next attempt or by
+    // final emission, including when the final edit list is empty.
+    pub fn register(
+        &mut self,
+        file: String,
+        mut definitions: Bindings,
+        edits: Vec<Edit>,
+        fields: Vec<maps::Field>,
+    ) {
         if self.remix {
-            self.shared.extend(definitions);
-        } else if !definitions.is_empty() {
-            self.local.insert(file, definitions);
+            self.shared.append(&mut definitions);
         }
+        let spans = edits
+            .into_iter()
+            .map(|(start, end, text)| (start, end, text.encode_utf16().count()))
+            .collect();
+        self.local.insert(
+            file,
+            Annotations {
+                spans,
+                fields,
+                definitions,
+            },
+        );
     }
-    pub fn write(&mut self, (file, source, name, request): Module) -> Result<()> {
+    pub fn position(&self, file: &str, offset: usize) -> Result<usize> {
+        let annotations = self.local.get(file).ok_or("Missing validation layout")?;
+        Ok(maps::position(offset, &annotations.spans))
+    }
+    pub fn write(
+        &mut self,
+        (file, source, name, (map, original, updated, js)): Module,
+    ) -> Result<()> {
         let basename = relative(&source)?
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or("Invalid source name")?;
         let dest = self.directory.join("modules").join(relative(&name)?);
-        let (mut code, mappings, content) = maps::remap(request)?;
-        finish_code(&mut code, self.local.remove(&file).unwrap_or_default());
+        let Annotations {
+            spans,
+            fields,
+            definitions,
+        } = self
+            .local
+            .remove(&file)
+            .ok_or("Missing module annotations")?;
+        let (mut code, mappings, content) =
+            maps::remap((map, original, updated, spans, js, fields))?;
+        finish_code(&mut code, definitions);
         fs::create_dir_all(dest.parent().ok_or("Missing module directory")?)?;
         fs::write(&dest, code)?;
         let mut map = dest.into_os_string();
@@ -145,6 +186,16 @@ impl Artifacts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validation_uses_utf16_and_replaces_prior_layouts() {
+        let mut artifacts = Artifacts::new(PathBuf::new(), true);
+        let file = "src/日本.ts";
+        artifacts.register(file.into(), vec![], vec![(2, 3, "🦀".into())], vec![]);
+        assert_eq!(artifacts.position(file, 3).unwrap(), 2);
+        assert_eq!(artifacts.position(file, 5).unwrap(), 4);
+        artifacts.register(file.into(), vec![], vec![], vec![]);
+        assert_eq!(artifacts.position(file, 5).unwrap(), 5);
+    }
     #[test]
     fn output_paths_are_relative() {
         for name in ["", "../a", "a/../../b", "/absolute"] {

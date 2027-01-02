@@ -30,9 +30,9 @@ type Module = (
     Vec<Plan>,
     docs::Docs,
     Vec<views::View>,
-    Vec<String>,
+    Vec<maps::Field>,
 );
-type Output = (String, Vec<Edit>, Bindings, Vec<String>);
+type Output = (String, Vec<Edit>, Bindings, Vec<maps::Field>);
 
 fn emit(
     (source, mut edits, records, projections, plans, docs, views, mut fields): Module,
@@ -68,7 +68,7 @@ fn emit(
         declarations.push((id, resolver.resolve(&text)));
     }
     docs::fill(&mut edits, docs)?;
-    for field in &mut fields {
+    for (_, _, field) in &mut fields {
         *field = resolver.resolve(field);
     }
     for (_, _, replacement) in &mut edits {
@@ -97,13 +97,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             artifacts.manifest(serde_json::from_str(data)?)?;
             out.write_all(b"null")?;
         } else if let Some(data) = line.strip_prefix("position ") {
-            let request = serde_json::from_str(data)?;
-            serde_json::to_writer(&mut out, &maps::position(request))?;
+            let (file, offset): (String, usize) = serde_json::from_str(data)?;
+            serde_json::to_writer(&mut out, &artifacts.position(&file, offset)?)?;
         } else {
             let (file, module) = serde_json::from_str(&line)?;
             let (text, edits, definitions, fields) = emit(module)?;
-            artifacts.register(file, definitions);
-            serde_json::to_writer(&mut out, &(text, edits, fields))?;
+            artifacts.register(file, definitions, edits, fields);
+            serde_json::to_writer(&mut out, &text)?;
         }
         out.write_all(b"\n")?;
         out.flush()?;
@@ -142,7 +142,7 @@ mod tests {
               ["__ccType$0$0","(!__ccType$0$1<T>|undefined)",null,null],
               ["__ccType$0$2",null,null,[[["T"],["!__ccType$0$1<T>"],"T","Date"],[]]],
               ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null],["x","__ccProjection$1",null],["y","__ccProjection$2",null]],[]],null]
-            ], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], ["!__ccType$0$1<T>"]
+            ], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], [[11,"item","!__ccType$0$1<T>"]]
         ]"#,
         )
         .unwrap();
@@ -152,8 +152,8 @@ mod tests {
             "/**\n * @template T\n * @return {!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>}\n */\n"
         );
         assert_eq!(
-            fields,
-            ["!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>"]
+            fields[0].2,
+            "!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>"
         );
         assert_eq!(
             declarations[0].1,

@@ -3,8 +3,8 @@
 use crate::vlq;
 use std::collections::HashMap;
 
-type Edit = (usize, usize, usize);
-type Field = (usize, String, String);
+pub type Edit = (usize, usize, usize);
+pub type Field = (usize, String, String);
 pub type Request = (String, String, String, Vec<Edit>, String, Vec<Field>);
 
 fn starts(text: &str) -> Vec<usize> {
@@ -76,8 +76,8 @@ impl<'a> Offsets<'a> {
     }
 }
 
-pub fn position((offset, edits): (usize, Vec<Edit>)) -> usize {
-    Offsets::new(&edits).original(offset)
+pub fn position(offset: usize, edits: &[Edit]) -> usize {
+    Offsets::new(edits).original(offset)
 }
 
 pub fn remap(

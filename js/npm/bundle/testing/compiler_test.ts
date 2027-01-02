@@ -10868,6 +10868,8 @@ test('unobserved context values can carry private method tables through local cl
 	);
 	for (const mode of [
 		'local',
+		'deep',
+		'cycle',
 		'read',
 		'escape',
 		'custom',
@@ -10881,6 +10883,8 @@ test('unobserved context values can carry private method tables through local cl
  import {createContext,useContext,useState} from "react";
  const C=createContext(null);
  const wrap=(v:any)=>(use:any)=>use(v);
+ ${mode === 'deep' ? Array.from({ length: 300 }, (_, i) => 'const link' + i + '=(x:any):any=>' + (i ? 'link' + (i - 1) + '(x)' : 'x') + ';').join('\n') : ''}
+ ${mode === 'cycle' ? 'function repeat(x:any):any{return repeat(x)}' : ''}
  const run=(o:any,cb:any)=>o((v:any)=>wrap(cb(v)));
  function table(x:any){return {readValue(){return x},get currentSize(){return 2}}}
  export const current=()=>useContext(C);
@@ -10889,7 +10893,7 @@ test('unobserved context values can carry private method tables through local cl
  const [state,set]=useState(()=>wrap(1));
  set(()=>wrap(localStorage));
  ${mode === 'setter' ? 'send(set);' : ''}
- const payload=run(state,(v:any)=>table(v));
+ const payload=run(${mode === 'deep' ? 'link299(state)' : mode === 'cycle' ? 'repeat(state)' : 'state'},(v:any)=>table(v));
  ${mode === 'escape' ? 'send(payload);' : ''}
  return (<C.Provider value={payload}>{null}</C.Provider>);
  }
@@ -10914,7 +10918,7 @@ test('unobserved context values can carry private method tables through local cl
 		);
 		await compile([app, root, types], cfg, dir, 'remix');
 		const js = readFileSync(join(dir, 'modules/provider.js'), 'utf8');
-		if (mode === 'local')
+		if (mode === 'local' || mode === 'deep')
 			assert.doesNotMatch(js, /readValue|currentSize/, js);
 		else assert.match(js, /readValue\(/, js);
 	}
@@ -13585,6 +13589,58 @@ export function higher(f:typeof project){return f({value:4,extra:"yes"}).extra}
 	}
 });
 
+test('returned overloads retain their selected receiver, shadowed template and spread input', async () => {
+	const file = join(dir, 'overload_factory.ts');
+	writeFileSync(
+		file,
+		`
+interface Fn<T>{
+ <T extends {value:number}>(x:T):T
+ (x:string):string
+ (x:T,y:T):T
+}
+export function one<T>(f:()=>Fn<T>,x:T){return f()({value:1,tag:x}).tag}
+export function many(f:()=>Fn<number>){return f()(1,2)}
+export function opt<T>(f?:()=>Fn<T>){return f?.()({value:2,tag:true}).tag}
+export function copy(f:()=>Fn<number>,v:{value:number}){const row={...v,extra:true};const g=f();return g(row).extra}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/overload_factory.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function\(\{value: number, tag: T\}\): \{value: number, tag: T\}/
+		);
+		assert.match(js, /function\(number,number\): number/);
+		assert.match(
+			js,
+			/function\(\{value: number, tag: boolean\}\): \{tag: \(undefined\|boolean\)\}/
+		);
+		assert.match(
+			js,
+			/@type \{\{value: number, extra: boolean\}\} \*\/\(row\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let calls = 0;
+		const make = () => {
+			calls++;
+			return (x: unknown) => x;
+		};
+		assert.equal(mod.one(make, 'ok'), 'ok');
+		assert.equal(mod.many(make), 1);
+		assert.equal(mod.opt(), undefined);
+		assert.equal(mod.opt(make), true);
+		assert.equal(mod.copy(make, { value: 3 }), true);
+		assert.equal(calls, 4);
+	}
+});
+
 test('instantiated factory results keep fresh callback templates across calls', async () => {
 	const path = join(dir, 'factory.ts');
 	writeFileSync(
@@ -14453,6 +14509,122 @@ test('callback signatures infer a conditional field from their record argument',
 		);
 		assert.match(js, /<string, number>\} x/);
 		assert.match(js, /<\?, boolean>\} x/);
+	}
+});
+
+test('literal conditional inputs keep the concrete callback parameter and result', async () => {
+	const file = join(dir, 'literal_conditional.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row<T>{value:T extends string?number:boolean}
+ type Read = <T>(r:Row<T>)=>Row<T>['value']
+ export function n(f:Read){return f<string>({value:3})}
+ export function b(f:Read){return f<number>({value:true})}
+ export function member(x:{read:Read}){return x.read<string>({value:4})}
+ export function optional(x?:{read:Read}){return x?.read<string>({value:5})}
+ export function spread(f:Read,x:{value:number}){return f<string>({...x})}
+ export function typed(f:Read,x:Row<number>){return f(x)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/literal_conditional.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<string, number>\): number\} \*\/ \(f\)/
+		);
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<number, boolean>\): boolean\} \*\/ \(f\)/
+		);
+		assert.match(
+			js,
+			/function spread.*@type \{\{value: number\}\} .*\(\{ \.\.\.x \}\)/
+		);
+		assert.match(js, /return f\(x\);/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const owner = {
+			read({ value }: { value: number }) {
+				assert.equal(this, owner);
+				return value;
+			},
+		};
+		assert.equal(
+			mod.spread(({ value }: { value: number }) => value, { value: 9 }),
+			9
+		);
+		assert.equal(mod.member(owner), 4);
+		assert.equal(mod.optional(owner), 5);
+		assert.equal(mod.optional(), undefined);
+	}
+});
+
+test('optional generic literal calls retain argument checks and the original receiver', async () => {
+	const file = join(dir, 'optional_literal.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row<T>{value:T extends string?number:boolean}
+ type Read = <T>(r:Row<T>)=>Row<T>['value']
+ type Source = {read?:Read}
+ export function direct(f?:Read){return f?.<string>({value:3})}
+ export function nested(next:()=>Source|undefined,arg:()=>number){
+   return next()?.read?.<string>({value:arg()})
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/optional_literal.js'),
+			'utf8'
+		);
+		assert.equal(
+			js.match(/function\(!__ccType\$\d+\$\d+<string, number>\)/g)
+				?.length,
+			2
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const events: string[] = [];
+		const owner = {
+			get read() {
+				events.push('read');
+				return function (this: unknown, row: { value: number }) {
+					assert.equal(this, owner);
+					events.push('call');
+					return row.value;
+				};
+			},
+		};
+		const arg = () => {
+			events.push('arg');
+			return 6;
+		};
+		assert.equal(mod.direct(), undefined);
+		assert.equal(
+			mod.nested(() => undefined, arg),
+			undefined
+		);
+		assert.equal(
+			mod.nested(() => ({}), arg),
+			undefined
+		);
+		assert.equal(
+			mod.nested(() => {
+				events.push('next');
+				return owner;
+			}, arg),
+			6
+		);
+		assert.deepEqual(events, ['next', 'read', 'arg', 'call']);
 	}
 });
 
@@ -18245,6 +18417,72 @@ export function tag(holder:Holder<string>){return holder.tag.toUpperCase()}
 		assert.ok(js.includes('@return {string}'));
 		assert.ok(js.includes('@type {T} */ this.tag'));
 		assert.ok(js.includes('@type {!Array<!Array<?>>} */ this.items'));
+	}
+});
+
+test('primitive guards on growing arrays retain record payloads and public keys', async () => {
+	const file = join(dir, 'guarded_record.ts');
+	writeFileSync(
+		file,
+		`
+type Grow<T>=[T,Grow<T[]>];
+interface Box<T>{value:T;next:T extends string ? Box<number> : Box<T[]>}
+type Hold<T>={value:T;next:T extends string ? Hold<number> : Hold<T[]>}
+type Payload={publicField:string}
+export function walk(x:Box<Grow<string>>){return x}
+export function probe(x:Box<Payload[]>){return x.next.value[0][0].publicField.toUpperCase()}
+export function alias(x:Hold<Payload[]>){return x.next.value[0][0].publicField.toUpperCase()}
+type Finite<T>={value:T;next:T extends unknown[] ? string : Finite<T[]>}
+export function done(x:Finite<number>){return x.next.next}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/guarded_record.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of ['next', 'value', 'publicField'])
+			assert.ok(manifest.properties.includes(key), key);
+		assert.ok(js.includes('!Array<!Array<{publicField: string}>>'));
+		assert.ok(js.includes('next: {value: !Array<number>, next: string}'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const box = { next: { value: [[{ publicField: 'ok' }]] } };
+		assert.equal(mod.walk(box), box);
+		assert.equal(mod.probe(box), 'OK');
+		assert.equal(mod.alias(box), 'OK');
+		assert.equal(mod.done({ next: { next: 'end' } }), 'end');
+	}
+});
+
+test('record descent skips only expanding tuple and array edges', async () => {
+	const file = join(dir, 'recursive_argument.ts');
+	writeFileSync(
+		file,
+		`
+type Grow<T>=[T,Grow<T[]>]
+type Deep<T>=Array<Deep<T[]>>
+type Steps<T extends unknown[]>=[T['length'] extends 4 ? string : Steps<[...T,0]>]
+interface Box<T>{next:T extends string ? Box<number> : Box<string>}
+export function walk(x:Box<Grow<string>>){return x}
+export function nest(x:Box<Deep<boolean>>){return x}
+export function finite(x:Box<Steps<[]>>){return x}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/recursive_argument.js'),
+			'utf8'
+		);
+		assert.match(js, /!Array<\(string\|!Array<__ccType/);
+		assert.ok(js.includes('!Array<!Array<?>>'));
+		assert.ok(
+			js.includes('!Array<!Array<!Array<!Array<!Array<string>>>>>')
+		);
+		assert.match(js, /<string, !__ccType[^<]+<number, /);
 	}
 });
 

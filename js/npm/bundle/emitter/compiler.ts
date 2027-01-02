@@ -67,6 +67,7 @@ import {
 	isShorthandPropertyAssignment,
 	isSignatureDeclaration,
 	isSourceFile,
+	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
 	isTypeAliasDeclaration,
@@ -3866,9 +3867,15 @@ function typePrinter(
 		for (const t of queue) {
 			if (seen.has(t.id)) continue;
 			seen.add(t.id);
-			queue.push(...args(t));
-			// Inspect the written arguments of recursive aliases, never their
-			// instantiated tuple or union bodies (Chain<T> = [Chain<T[]>]).
+			// An expanding tuple or array can create fresh IDs forever.
+			// Its recursive edge is not a smaller argument. Keep the
+			// other slots and descend normally through finite types.
+			const links =
+				t.isTupleType() || (t.isTypeReference() && t.getAliasSymbol())
+					? expandingArrayEdge(t, checker)?.nodes[0]?.edges
+					: undefined;
+			for (const child of args(t))
+				if (!links?.has(child.id)) queue.push(child);
 			if (!mapped || t.getAliasSymbol()) continue;
 			if (t.isUnionType()) queue.push(...t.getTypes());
 			// Follow only written property types of literal wrappers. Expanding
@@ -5145,9 +5152,6 @@ function identifyField(
 // Keep one process per checker session. A request finishes before the next
 // source is visited, including during speculative layout validation.
 function nativeEmitter(directory: string, remix: boolean) {
-	function spans(edits: Edit[]) {
-		return edits.map(([start, end, text]) => [start, end, text.length]);
-	}
 	const executable = fileURLToPath(
 		new URL(
 			process.platform === 'win32'
@@ -5191,13 +5195,11 @@ function nativeEmitter(directory: string, remix: boolean) {
 		return JSON.parse(response.value);
 	}
 	return {
-		async position(offset: number, edits: Edit[]) {
-			return edits.length
-				? ((await request('position ', [
-						offset,
-						spans(edits),
-					])) as number)
-				: offset;
+		async position(offset: number, source: SourceFile) {
+			return (await request('position ', [
+				source.fileName,
+				offset,
+			])) as number;
 		},
 		async writeModule(
 			sourceName: string,
@@ -5205,29 +5207,14 @@ function nativeEmitter(directory: string, remix: boolean) {
 			map: string,
 			source: SourceFile,
 			transformed: SourceFile,
-			edits: Edit[],
-			js: string,
-			fields?: Map<number, { name: string; type: string }>
+			js: string
 		) {
 			const input = JSON.parse(map) as { mappings: string };
 			await request('module ', [
 				source.fileName,
 				sourceName,
 				name,
-				[
-					input.mappings,
-					source.text,
-					transformed.text,
-					spans(edits),
-					js,
-					fields
-						? Array.from(fields, ([offset, { name, type }]) => [
-								offset,
-								name,
-								type,
-							])
-						: [],
-				],
+				[input.mappings, source.text, transformed.text, js],
 			]);
 		},
 		async manifest(
@@ -5259,7 +5246,7 @@ function nativeEmitter(directory: string, remix: boolean) {
 				declarations: [],
 			},
 			docs: Map<Edit, Doc> = new Map(),
-			fields: string[] = [],
+			fields: Map<number, { name: string; type: string }> = new Map(),
 			views: Map<Edit, [ViewKind, string]> = new Map()
 		) {
 			// Tuple cast simplification can splice earlier edits during traversal.
@@ -5272,7 +5259,7 @@ function nativeEmitter(directory: string, remix: boolean) {
 				const doc = docs.get(edit);
 				if (doc) signatures.push([index, doc]);
 			}
-			const [text, changes, types] = (await request('', [
+			const text = (await request('', [
 				source.fileName,
 				[
 					source.text,
@@ -5282,15 +5269,14 @@ function nativeEmitter(directory: string, remix: boolean) {
 					plan.declarations,
 					signatures,
 					casts,
-					fields,
+					Array.from(fields, ([offset, { name, type }]) => [
+						offset,
+						name,
+						type,
+					]),
 				],
-			])) as [string, Edit[], string[]];
-			return {
-				text,
-				edits: changes,
-
-				types,
-			};
+			])) as string;
+			return text;
 		},
 		async close() {
 			child.stdin.end();
@@ -5317,11 +5303,9 @@ async function validationLayer(
 	}
 	const layer: [string, string][] = [];
 	for (const [source, edits] of byFile) {
-		const output = await native.emit(source, edits);
-		byFile.set(source, output.edits);
-		layer.push([source.fileName, output.text]);
+		layer.push([source.fileName, await native.emit(source, edits)]);
 	}
-	return { layer, byFile };
+	return { layer, byFile: new Set(byFile.keys()) };
 }
 
 // A fallback returning [] often infers never[], even when its call produces
@@ -5675,6 +5659,41 @@ async function annotate(
 	const tupleRests = new Map<number, string>();
 	const tupleNames = new Set<string>();
 	const positions = new Map<number, RecordLayout | undefined>();
+	// A fresh object has no record template arguments for Closure to
+	// infer. Instantiate the callee so both the literal and its selected
+	// field's scalar result retain the checker's concrete types.
+	function literalMember(call: CallExpression, sig: Signature) {
+		const [arg] = call.arguments;
+		if (
+			call.arguments.length !== 1 ||
+			!arg ||
+			!isObjectLiteralExpression(arg) ||
+			!arg.properties.every(
+				p =>
+					isSpreadAssignment(p) ||
+					isShorthandPropertyAssignment(p) ||
+					(isPropertyAssignment(p) && !isComputedPropertyName(p.name))
+			) ||
+			sig.getParameters().length !== 1 ||
+			sig.hasRestParameter ||
+			sig.getThisParameter()
+		)
+			return false;
+		const result = checker.getReturnTypeOfSignature(sig);
+		if (
+			!result.isConditionalType() ||
+			!scalar(checker.getNonNullableType(checker.getTypeAtLocation(call)))
+		)
+			return false;
+		const row = checker.getTypeOfSymbol(sig.getParameters()[0]!);
+		return (
+			row.isTypeReference() &&
+			!libraryName(row) &&
+			checker
+				.getTypeOfSymbol(checker.getPropertiesOfType(row))
+				.some(t => t.id === result.id)
+		);
+	}
 	// Following a recursive conditional through successive calls can
 	// leave Closure with the union of all phases. The checker may have
 	// already selected a single record for this invocation.
@@ -6691,6 +6710,9 @@ async function annotate(
 	// A callback returned as function(Bound): Bound has no template
 	// binder in Closure. Use the instantiated signature at the invocation.
 	function returnedCallback(expr: Node, signatures: readonly Signature[]) {
+		// A returned overload set becomes a union of function types.
+		// Select the resolved signature for load()(x) just as for f(x).
+		if (isCallExpression(expr) && signatures.length > 1) return true;
 		if (
 			signatures.length !== 1 ||
 			!(isIdentifier(expr) || isCallExpression(expr)) ||
@@ -8107,8 +8129,24 @@ async function annotate(
 					? optionalAdapter(statement)
 					: undefined;
 			const fluent = !!adapter || inheritedThis(expr, signatures);
+			const selectedMember =
+				signatures.length === 1 &&
+				!!signatures[0]!.getTypeParameters().length &&
+				literalMember(statement, signatures[0]!);
+			const spreadMember =
+				selectedMember &&
+				statement.arguments.some(
+					arg =>
+						isObjectLiteralExpression(arg) &&
+						arg.properties.some(isSpreadAssignment)
+				);
+			const indirect = returnedCallback(expr, signatures);
+			const overloaded =
+				isIdentifier(expr) &&
+				signatures.length > 1 &&
+				!libraryName(callee);
 			const specializePath =
-				returnedCallback(expr, signatures) ||
+				indirect ||
 				overloadedCallback(statement, signatures) ||
 				signatures.some(growingCall) ||
 				!!(
@@ -8122,12 +8160,18 @@ async function annotate(
 					isElementAccessExpression(expr)) &&
 				mappedArrayResult(signatures);
 			if (
+				// Preserve the original receiver for optional calls and
+				// check spread arguments using their inferred fields.
+				(selectedMember &&
+					(spreadMember ||
+						statement.flags & NodeFlags.OptionalChain) &&
+					(isIdentifier(expr) ||
+						(isPropertyAccessExpression(expr) &&
+							isIdentifier(expr.name)))) ||
 				indexedReturn(signatures) ||
 				// The implementation can admit calls that match none of its
 				// overloads. Preserve the selected signature on direct calls too.
-				(isIdentifier(expr) &&
-					signatures.length > 1 &&
-					!libraryName(callee)) ||
+				overloaded ||
 				(isIdentifier(expr) &&
 					resolvedIndexInput(statement, signatures)) ||
 				(isIdentifier(expr) &&
@@ -8217,6 +8261,25 @@ async function annotate(
 						)
 					) {
 						edits.push(...castAt(start, receiver.end, view));
+						// Closure sees a spread literal as Object. Keep its
+						// inferred fields when checking the specialized callback.
+						if (indirect || overloaded || spreadMember)
+							for (const arg of statement.arguments) {
+								const value = emittedExpression(arg);
+								const init = callbackSource(value);
+								if (
+									init &&
+									isObjectLiteralExpression(init) &&
+									init.properties.some(isSpreadAssignment)
+								) {
+									castGuard(
+										value,
+										checker.getTypeAtLocation(value),
+										value,
+										templates
+									);
+								}
+							}
 						if (isIdentifier(receiver))
 							narrowArguments(path, receiver, templates);
 					}
@@ -8233,6 +8296,7 @@ async function annotate(
 			// emitted type. Consult the declaration, independent of file order.
 			const instantiate = signatures.some(s => {
 				if (!s.getTypeParameters().length) return false;
+				if (selectedMember) return true;
 				const decl = s.declaration?.resolve();
 				if (!decl || !isFunctionLike(decl)) return false;
 				const known = registry.instanceCalls.get(decl);
@@ -8497,18 +8561,8 @@ async function annotate(
 			edits.push([start, end, name]);
 	}
 	const plan = finish();
-	const propertiesToType = [...fields.values()];
-	const output = await native.emit(
-		source,
-		edits,
-		plan,
-		docs,
-		propertiesToType.map(f => f.type),
-		views
-	);
-	for (const [index, field] of propertiesToType.entries())
-		field.type = output.types[index]!;
-	return { ...output, fields };
+	const text = await native.emit(source, edits, plan, docs, fields, views);
+	return edits.length ? text : undefined;
 }
 
 function check(diagnostics: readonly Diagnostic[], host: Program | API) {
@@ -8627,7 +8681,7 @@ export async function compile(
 		check(program.getSyntacticDiagnostics(), program);
 		check(program.getSemanticDiagnostics(), program);
 		const layer = new Map<string, string>();
-		const changes = new Map<string, Edit[]>();
+
 		const known = new Map<number, Adapter>();
 		const sources: SourceFile[] = [];
 		const entries = new Set(files.map(file => resolve(file)));
@@ -8679,10 +8733,9 @@ export async function compile(
 			for (const error of errors) {
 				const source = sources.find(s => s.fileName === error.fileName);
 				if (!source) continue;
-				const position = await native.position(
-					error.pos,
-					byFile.get(source) ?? []
-				);
+				const position = byFile.has(source)
+					? await native.position(error.pos, source)
+					: error.pos;
 				for (
 					let n = getTokenAtPosition(source, position);
 					n.parent;
@@ -8751,11 +8804,6 @@ export async function compile(
 					}
 				: undefined;
 
-		const propertyTypes = new Map<
-			string,
-			Awaited<ReturnType<typeof annotate>>['fields']
-		>();
-
 		let moduleId = 0;
 		const callSources = [...sources];
 		for (const file of program.getSourceFileNames()) {
@@ -8768,7 +8816,7 @@ export async function compile(
 		const registry = typeRegistry(calls);
 		for (const source of sources) {
 			const file = source.fileName;
-			const { text, fields, edits } = await annotate(
+			const text = await annotate(
 				native,
 				moduleId++,
 				remix ? registry : typeRegistry(calls),
@@ -8781,10 +8829,7 @@ export async function compile(
 				privateNames,
 				boundary
 			);
-			if (fields.size) propertyTypes.set(file, fields);
-			if (!edits.length) continue;
-			layer.set(file, text);
-			changes.set(file, edits);
+			if (text !== undefined) layer.set(file, text);
 		}
 		// Quoted API uses keep their spelling independently of closed
 		// records. Keep an extern whenever a use could not be quoted.
@@ -8841,9 +8886,7 @@ export async function compile(
 					map.text,
 					original,
 					updated,
-					changes.get(file) ?? [],
-					js.text,
-					propertyTypes.get(file)
+					js.text
 				);
 			}
 		}

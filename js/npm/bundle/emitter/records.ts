@@ -491,6 +491,53 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 					base.isTypeParameter() && base.getSymbol()?.id === source.id
 				);
 			};
+			// A primitive guard on an array input stays false as the same
+			// record wraps that input in more arrays. Keep the fixed branch
+			// in the graph too, so a sibling can still see its constant.
+			if (
+				!isTypeLiteralNode(field.type.falseType) &&
+				(payloads[0]!.isTupleType() ||
+					checker.isArrayType(payloads[0]!)) &&
+				input(checker.getTypeAtLocation(field.type.checkType)) &&
+				checker.getTypeAtLocation(field.type.extendsType).flags &
+					TypeFlags.Primitive
+			) {
+				const fixed = checker.getTypeAtLocation(field.type.trueType);
+				const next = checker.getTypeAtLocation(field.type.falseType);
+				const [constant] = recordArguments(fixed, checker);
+				const [array] = recordArguments(next, checker);
+				if (
+					recordSymbol(fixed)?.id !== symbol.id ||
+					recordSymbol(next)?.id !== symbol.id ||
+					!constant ||
+					!(constant.flags & TypeFlags.Primitive) ||
+					constant.flags &
+						(TypeFlags.TemplateLiteral | TypeFlags.StringMapping) ||
+					!array?.isTypeReference() ||
+					!checker.isArrayType(array) ||
+					!input(checker.getTypeArguments(array)[0]!)
+				)
+					return;
+				edges.push(
+					{
+						next: fixed,
+						id: symbol.id,
+						links: [
+							{
+								from: undefined,
+								grows: false,
+								constant: constant.id,
+							},
+						],
+					},
+					{
+						next,
+						id: symbol.id,
+						links: [{ from: 0, grows: true }],
+					}
+				);
+				continue;
+			}
 			for (const branch of [field.type.trueType, field.type.falseType]) {
 				if (!isTypeLiteralNode(branch)) return;
 				rows.push(checker.getTypeAtLocation(branch));
@@ -4141,15 +4188,34 @@ export function recordGraph(
 			type Closure = { fn: Node; env: Map<Node, Values> };
 			type Values = (Closure | null)[];
 			const rows = new Map<ObjectLiteralExpression, Node>();
-			let budget = 256;
-			function invoke(
-				fn: Closure,
-				args: Values[],
-				site: Node
-			): Values | undefined {
+			// Suspend each call on a heap stack. A repeated expression on
+			// the active path means recursive control flow. Sibling uses
+			// of the same wrapper are independent after the frame exits.
+			type Frame = Generator<[Node, Frame], Values | undefined, Values>;
+			function trace(n: Node) {
+				const active = new Set<Node>([n]);
+				const stack: [Node, Frame][] = [[n, evaluate(n, new Map())]];
+				let result: Values = [];
+				while (stack.length) {
+					const [node, frame] = stack.at(-1)!;
+					const step = frame.next(result);
+					if (!step.done) {
+						const [child] = step.value;
+						if (active.has(child)) return false;
+						active.add(child);
+						stack.push(step.value);
+						continue;
+					}
+					if (!step.value) return false;
+					result = step.value;
+					active.delete(node);
+					stack.pop();
+				}
+				return true;
+			}
+			function* invoke(fn: Closure, args: Values[], site: Node): Frame {
 				const f = fn.fn;
 				if (
-					--budget < 0 ||
 					!(isArrowFunction(f) || isFunctionDeclaration(f)) ||
 					!f.body ||
 					f.asteriskToken ||
@@ -4169,7 +4235,8 @@ export function recordGraph(
 						return;
 					env.set(param, args[i] ?? [null]);
 				}
-				if (!isBlock(f.body)) return evaluate(f.body, env);
+				if (!isBlock(f.body))
+					return yield [f.body, evaluate(f.body, env)];
 				const last = f.body.statements.at(-1);
 				if (!last || !isReturnStatement(last) || !last.expression)
 					return;
@@ -4208,13 +4275,9 @@ export function recordGraph(
 					return [null];
 				}
 				if (f.body.statements.length !== 1) return;
-				return evaluate(row, env);
+				return yield [row, evaluate(row, env)];
 			}
-			function evaluate(
-				n: Node,
-				env: Map<Node, Values>
-			): Values | undefined {
-				if (--budget < 0) return;
+			function* evaluate(n: Node, env: Map<Node, Values>): Frame {
 				if (isArrowFunction(n)) return [{ fn: n, env }];
 				if (
 					n.kind === SyntaxKind.NullKeyword ||
@@ -4237,7 +4300,10 @@ export function recordGraph(
 						d.parent.flags & NodeFlags.Const &&
 						d.parent.parent.parent === d.getSourceFile()
 					)
-						return evaluate(d.initializer, new Map());
+						return yield [
+							d.initializer,
+							evaluate(d.initializer, new Map()),
+						];
 					if (
 						d.getSourceFile() !== src ||
 						!isBindingElement(d) ||
@@ -4286,35 +4352,33 @@ export function recordGraph(
 							cb.parameters.length
 						)
 							return;
-						const vals = invoke(
+						const vals = yield* invoke(
 							{ fn: cb, env: new Map() },
 							[],
 							call
 						);
 						if (!vals) return;
-						out.push(...vals);
+						for (const value of vals) out.push(value);
 					}
 					return out;
 				}
 				if (!isCallExpression(n) || !isIdentifier(n.expression)) return;
-				const fns = evaluate(n.expression, env);
-				if (!fns) return;
+				const fns = yield [n.expression, evaluate(n.expression, env)];
 				const args: Values[] = [];
 				for (const arg of n.arguments) {
-					const input = evaluate(arg, env);
-					if (!input) return;
+					const input = yield [arg, evaluate(arg, env)];
 					args.push(input);
 				}
 				const out: Values = [];
 				for (const fn of fns) {
 					if (!fn) return;
-					const vals = invoke(fn, args, n);
+					const vals = yield* invoke(fn, args, n);
 					if (!vals) return;
-					out.push(...vals);
+					for (const value of vals) out.push(value);
 				}
 				return out;
 			}
-			if (evaluate(root, new Map()))
+			if (trace(root))
 				for (const [row, fn] of rows) inactiveRows.set(row, fn);
 		}
 	}
