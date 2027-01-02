@@ -7,9 +7,9 @@ pub type Callable = (Method, Bindings);
 type Field = (String, String, Option<Method>);
 pub type Record = (Vec<String>, Vec<Field>, Vec<String>);
 
-// Each record in a cycle advances the payload by one array layer.
+// Each record in a cycle advances the payload by its array layers.
 // Inline branches also pass the specialized companion to their owner.
-type Links = (String, Vec<(String, bool, usize, Vec<String>)>);
+type Links = (String, Vec<(String, Vec<bool>, usize, Vec<String>)>);
 pub type Cycle = (Option<String>, Vec<Links>);
 
 pub fn bind_cycles(plans: &mut [crate::Plan], cycles: Vec<Cycle>) -> Result<(), String> {
@@ -28,12 +28,20 @@ pub fn bind_cycles(plans: &mut [crate::Plan], cycles: Vec<Cycle>) -> Result<(), 
             let [param] = row.0.as_slice() else {
                 return Err(format!("Expected one template for recursive row {id}"));
             };
-            for (key, readonly, destination, nullish) in edges {
+            for (key, layers, destination, nullish) in edges {
                 let (next, _) = chain
                     .get(*destination)
                     .ok_or_else(|| format!("Missing target for {id}.{key}"))?;
-                let container = if *readonly { "ReadonlyArray" } else { "Array" };
-                let array = format!("!{container}<{param}>");
+                let mut array = String::new();
+                for readonly in layers {
+                    array.push_str(if *readonly {
+                        "!ReadonlyArray<"
+                    } else {
+                        "!Array<"
+                    });
+                }
+                array.push_str(param);
+                array.extend(std::iter::repeat_n('>', layers.len()));
                 let reference = format!("!{next}<{array}>");
                 let ty = match &owner {
                     Some(base) => format!("!{base}<{array}, {reference}>"),
@@ -150,15 +158,15 @@ mod tests {
         .unwrap();
         let cycles: Vec<Cycle> = serde_json::from_str(
             r#"[
-          [null,[["A",[["next",false,1,[]],["self",true,0,["undefined","null"]]]],["B",[["prev",true,0,[]]]]]],
-          ["Owner",[["C",[["left",true,0,[]],["right",false,0,[]]]]]]
+          [null,[["A",[["next",[false,true],1,[]],["self",[true],0,["undefined","null"]]]],["B",[["prev",[true],0,[]]]]]],
+          ["Owner",[["C",[["left",[true],0,[]],["right",[false],0,[]]]]]]
         ]"#,
         )
         .unwrap();
         bind_cycles(&mut plans, cycles).unwrap();
         let a = plans[0].2.as_ref().unwrap();
         assert_eq!(a.0, ["T"]);
-        assert_eq!(a.1[1].1, "!B<!Array<T>>");
+        assert_eq!(a.1[1].1, "!B<!Array<!ReadonlyArray<T>>>");
         assert_eq!(a.1[2].1, "(undefined|null|!A<!ReadonlyArray<T>>)");
         assert_eq!(plans[1].2.as_ref().unwrap().1[0].1, "!A<!ReadonlyArray<T>>");
         let c = &plans[2].2.as_ref().unwrap().1;

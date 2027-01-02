@@ -152,6 +152,24 @@ export type VariadicStep = {
 	path: (string | null)[];
 };
 export const variadicSteps = new WeakMap<Type, VariadicStep>();
+// Descend through written type arguments only. Expanding an alias body
+// here can generate a fresh recursive instantiation indefinitely.
+function containsArgument(owner: Type, nested: Type, checker: Checker) {
+	const seen = new Set<number>();
+	const todo = [...owner.getAliasTypeArguments()];
+	for (const t of todo) {
+		if (t.id === nested.id) return true;
+		if (seen.has(t.id)) continue;
+		seen.add(t.id);
+		if (t.getAliasSymbol()) todo.push(...t.getAliasTypeArguments());
+		else if (
+			t.isTypeReference() &&
+			(t.isTupleType() || checker.isArrayType(t))
+		)
+			todo.push(...checker.getTypeArguments(t));
+	}
+	return false;
+}
 // Trace the single input through a chain of fixed rows, arrays and tuples.
 // A recursive alias can produce a fresh type on every step.
 export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
@@ -161,6 +179,16 @@ export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 	const last = new Map<number, Type>(),
 		rows: number[] = [];
 	while (!t.isTypeParameter()) {
+		// The true arm of a conditional can narrow an array element to
+		// a substitution. Its base still identifies the growing input.
+		if (
+			arraysOnly &&
+			t.isSubstitutionType() &&
+			t.getBaseType().isTypeParameter()
+		) {
+			t = t.getBaseType();
+			break;
+		}
 		if (variadicSteps.has(t) || seen.has(t.id)) return;
 		seen.add(t.id);
 		const owner = t.getAliasSymbol();
@@ -170,8 +198,7 @@ export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 			// recursive instantiation of Box does not.
 			if (
 				prev &&
-				(prev.id === t.id ||
-					!prev.getAliasTypeArguments().some(arg => arg.id === t.id))
+				(prev.id === t.id || !containsArgument(prev, t, checker))
 			)
 				return;
 			last.set(owner.id, t);
@@ -520,6 +547,14 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 		// substitution so its parameter belongs to the consuming declaration.
 		// Null and undefined alternatives expose no additional properties.
 		const test = conditionalMember(value);
+		// A computed scalar can change on each step without exposing
+		// additional object fields to a caller.
+		if (
+			test &&
+			test.getTrueType().flags & TypeFlags.Primitive &&
+			test.getFalseType().flags & TypeFlags.Primitive
+		)
+			continue;
 		if (
 			parameters.length === 1 &&
 			(test || isConditionalTypeNode(field.type))
@@ -533,6 +568,10 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 				return (
 					base.isTypeParameter() && base.getSymbol()?.id === source.id
 				);
+			};
+			const growsFromInput = (arg: Type) => {
+				const leaf = recordInput(arg, checker, true)?.input;
+				return leaf && input(leaf);
 			};
 			// A primitive guard on an array input stays false as the same
 			// record wraps that input in more arrays. Keep the fixed branch
@@ -555,7 +594,7 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 					extra ||
 					!array?.isTypeReference() ||
 					!checker.isArrayType(array) ||
-					!input(checker.getTypeArguments(array)[0]!)
+					!growsFromInput(array)
 				)
 					return;
 				// Follow the selected array branch before the fixed one. The
@@ -620,7 +659,7 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 					if (
 						!arg?.isTypeReference() ||
 						!checker.isArrayType(arg) ||
-						!input(checker.getTypeArguments(arg)[0]!)
+						!growsFromInput(arg)
 					)
 						return;
 					grows = true;

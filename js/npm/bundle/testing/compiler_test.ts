@@ -13641,6 +13641,104 @@ export function copy(f:()=>Fn<number>,v:{value:number}){const row={...v,extra:tr
 	}
 });
 
+test('readonly library collection reads keep optional receivers and nullable fields', async () => {
+	const file = join(dir, 'collections.ts');
+	writeFileSync(
+		file,
+		`
+export function listen(el:HTMLElement){el.addEventListener('touchstart',e=>e.touches)}
+export function changed(e:TouchEvent){const list=e.changedTouches;return list}
+export function target(e?:TouchEvent){return e?.targetTouches}
+export function files(el:HTMLInputElement){return el.files}
+export function user(el:{readonly touches:TouchList}){return el.touches}
+export function styles(d:Document){return d.styleSheets}
+export function children(d:HTMLElement){return d.children}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/collections.js'), 'utf8');
+		assert.match(js, /touches: !TouchList\}\} \*\/\(e\)\)\.touches/);
+		assert.match(js, /changedTouches: !TouchList/);
+		assert.match(js, /targetTouches: !TouchList\}\|undefined/);
+		assert.match(js, /children: !HTMLCollection/);
+		assert.match(js, /styleSheets: !StyleSheetList/);
+		assert.match(js, /return el\.files;/);
+		assert.match(js, /return el\.touches;/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let reads = 0;
+		const list = { length: 3 };
+		assert.equal(mod.target(), undefined);
+		assert.equal(
+			mod.target({
+				get targetTouches() {
+					reads++;
+					return list;
+				},
+			}),
+			list
+		);
+		assert.equal(reads, 1);
+	}
+});
+
+test('library callback inputs follow the event key without wrapping the listener', async () => {
+	const file = join(dir, 'keyed_listener.ts');
+	writeFileSync(
+		file,
+		`
+export function click(el:HTMLElement,fn:(e:MouseEvent)=>void){el.addEventListener("click",fn);el.removeEventListener("click",fn)}
+export function key(el:HTMLInputElement){el.addEventListener('keydown',function(e){this.value=e.key},{once:true})}
+export function focus(el?:HTMLElement){el?.addEventListener("focus",e=>e.preventDefault())}
+export function loose(el:HTMLElement,k:string){el.addEventListener(k,e=>e.preventDefault())}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/keyed_listener.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(all, /function\(this:HTMLInputElement,!KeyboardEvent\)/);
+		assert.match(all, /function\(this:HTMLElement,!FocusEvent\)/);
+		assert.match(js, /removeEventListener: function\(string,/);
+		assert.match(js, /function loose\(el, k\) \{ el\.addEventListener\(k,/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const listener = () => undefined;
+		const el = {
+			value: '',
+			addEventListener(
+				type: string,
+				fn: (e: { key: string }) => void,
+				options?: { once: boolean }
+			) {
+				if (type === 'click') assert.equal(fn, listener);
+				else {
+					assert.equal(options?.once, true);
+					fn.call(this, { key: 'Enter' });
+				}
+			},
+			removeEventListener(
+				_type: string,
+				fn: (e: { key: string }) => void
+			) {
+				assert.equal(fn, listener);
+			},
+		};
+		mod.click(el, listener);
+		mod.key(el);
+		mod.focus();
+		assert.equal(el.value, 'Enter');
+	}
+});
+
 test('library overloads preserve the selected indexed element and nullable result', async () => {
 	const file = join(dir, 'indexed_lookup.ts');
 	writeFileSync(
@@ -14465,6 +14563,88 @@ test('readonly callback arrays specialize only when the loop consumes one signat
 		assert.equal(mod.count(fs), 3);
 		assert.equal(mod.first(fs), 'ok');
 		assert.equal(mod.escape(fs), fs[0]);
+	}
+});
+
+test('tuple projections follow array elements and respect shadowed array names', async () => {
+	const file = join(dir, 'array_projection.ts');
+	writeFileSync(
+		file,
+		`
+ type Pair<X>=readonly [X,boolean]
+ type List<X>=readonly Pair<X>[]
+ type Inline<X>=readonly [string,readonly (readonly [X,boolean])[]]
+ type Modern<X>=readonly [string,ReadonlyArray<Pair<X>>]
+ export function typed(f:<T>(v:List<T>)=>T,x:List<number>){return f(x)}
+ export function inline(f:<T>(v:Inline<T>)=>T,x:Inline<number>){return f(x)}
+ export function modern(f:<T>(v:Modern<T>)=>T,x:Modern<string>){return f(x)}
+ export function opt(f?:<T>(v:List<T>)=>T){return f?.([[3,true]])}
+ interface Array<T>{ignored:string}
+ type Bag<T>=readonly [Array<T>]
+ export function shadow(f:<T>(v:Bag<T>)=>T,v:Bag<boolean>){return f<boolean>(v)}
+ type Loop<T>=readonly [boolean,readonly Loop<T>[]]
+ export function hidden(f:<T>(v:Loop<T>)=>T,v:Loop<number>){return f<number>(v)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/array_projection.js'),
+			'utf8'
+		);
+		assert.match(js, /function typed\(f, x\).*@type \{number\} .*\(f\(x\)/);
+		assert.match(
+			js,
+			/function inline\(f, x\).*@type \{number\} .*\(f\(x\)/
+		);
+		assert.match(
+			js,
+			/function modern\(f, x\).*@type \{string\} .*\(f\(x\)/
+		);
+		assert.match(
+			js,
+			/function opt\(f\).*@type \{\(undefined\|number\)\} .*\(f\?\.\(\[/
+		);
+		assert.match(js, /function shadow\(f, v\).*return f\(v\)/);
+		assert.match(js, /function hidden\(f, v\).*return f\(v\)/);
+	}
+});
+
+test('nested tuple defaults keep omitted and supplied alias arguments separate', async () => {
+	const file = join(dir, 'default_projection.ts');
+	writeFileSync(
+		file,
+		`
+ type Pair<X,Y>=readonly [head:Y,tail:X]
+ type Nested<X,Y=X,Z=Pair<Y,boolean>>=readonly [string,Z]
+ type F=<T>(v:Nested<T>)=>T
+ export function typed(f:F,v:Nested<number>){return f(v)}
+ export function opt(f?:F){return f?.(['x',[true,'z']])}
+ type Combo<T>=readonly [Nested<boolean>,Nested<T,string>]
+ export function both(f:<T>(v:Combo<T>)=>T,v:Combo<number>){return f<number>(v)}
+ type Through<T,U=Nested<T>>=readonly [number,U]
+ export function chained(f:<T>(v:Through<T>)=>T,v:Through<string>){return f(v)}
+ type Loop<T,S=Pair<T,boolean>>=readonly [S,Loop<S>]
+ export function loop(f:<T>(v:Loop<T>)=>T,v:Loop<number>){return f<number>(v)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/default_projection.js'),
+			'utf8'
+		);
+		assert.match(js, /function typed\(f, v\).*@type \{number\} .*\(f\(v\)/);
+		assert.match(
+			js,
+			/function opt\(f\).*@type \{\(undefined\|string\)\} .*\(f\?\.\(\[/
+		);
+		assert.match(
+			js,
+			/function chained\(f, v\).*@type \{string\} .*\(f\(v\)/
+		);
+		assert.match(js, /function loop\(f, v\).*@type \{number\} .*\(f\(v\)/);
+		assert.match(js, /function both\(f, v\).*return f\(v\)/);
 	}
 });
 
@@ -18933,6 +19113,51 @@ export function end(x:Stop<number[]>){return x.next?.next?.last}
 	}
 });
 
+test('growing links retain conditional scalar siblings at different depths', async () => {
+	const file = join(dir, 'scalar_sibling.ts');
+	writeFileSync(
+		file,
+		`
+interface Row<T>{
+  value:T;
+  next:T extends string ? Row<number> : Row<T[]>;
+  rank:T extends number[][] ? number:string;
+}
+export function read(x:Row<number[]>){return x.next.rank}
+export function deep(x:Row<number[]>){return x.next.next.rank.toUpperCase()}
+export function update(x:Row<number[]>){x.next.rank=7;return x.next.rank}
+export function once(get:()=>Row<number[]>){return get().next.next.rank.toUpperCase()}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/scalar_sibling.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		assert.ok(manifest.properties.includes('rank'));
+		assert.ok(js.includes('x.next.rank = 7;'));
+		assert.match(js, /@type \{number\} \*\/\(x.next.rank\)/);
+		assert.match(js, /@type \{string\} \*\/\(x.next.next.rank\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let calls = 0;
+		const row = { next: { rank: 3, next: { rank: 'ok' } } };
+		assert.equal(mod.read(row), 3);
+		assert.equal(mod.deep(row), 'OK');
+		assert.equal(mod.update(row), 7);
+		assert.equal(
+			mod.once(() => {
+				calls++;
+				return row;
+			}),
+			'OK'
+		);
+		assert.equal(calls, 1);
+	}
+});
+
 test('record descent skips only expanding tuple and array edges', async () => {
 	const file = join(dir, 'recursive_argument.ts');
 	writeFileSync(
@@ -20844,5 +21069,75 @@ export function check(s:Seq<number>){return s[0].next[0].next[0].num}
 			},
 		};
 		assert.deepEqual([mod.property(row), mod.twice(row)], ['ok', 3]);
+	}
+});
+
+test('branching recursive fields preserve ordered mutable and readonly layers', async () => {
+	const file = join(dir, 'layers.ts');
+	writeFileSync(
+		file,
+		`
+interface Tree<T>{value:T;left:T extends string ? Tree<number>:Tree<readonly T[][]>;right:T extends number ? Tree<string>:Tree<Array<ReadonlyArray<T>>>}
+export function read(x:Tree<number[]>){return x.left.right.left.value[0][0][0][0][0][0][0]}
+export function other(x:Tree<boolean[]>){return x.right.left.value[0][0][0][0][0]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/layers.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.doesNotMatch(all, /\?/);
+		assert.match(all, /!ReadonlyArray<!Array<T>>>\} \*\/ this\.left/);
+		assert.match(all, /!Array<!ReadonlyArray<T>>>\} \*\/ this\.right/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.read({
+				left: { right: { left: { value: [[[[[[[42]]]]]]] } } },
+			}),
+			42
+		);
+		assert.equal(
+			mod.other({ right: { left: { value: [[[[[true]]]]] } } }),
+			true
+		);
+	}
+});
+
+test('repeated array aliases descend through intervening type arguments', async () => {
+	const file = join(dir, 'wrapped.ts');
+	writeFileSync(
+		file,
+		`
+type Box<T>=readonly T[]
+interface NodeA<T>{value:T;next:T extends string ? NodeA<number>:NodeA<Box<Array<Box<T>>>>}
+export function read(x:NodeA<number[]>){return x.next.next.next.value[0][0][0][0][0][0][0][0][0][0]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/wrapped.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.doesNotMatch(all, /\?/);
+		assert.match(
+			all,
+			/!ReadonlyArray<!Array<!ReadonlyArray<T>>>>\} \*\/ this\.next/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.read({
+				next: { next: { next: { value: [[[[[[[[[[12]]]]]]]]]] } } },
+			}),
+			12
+		);
 	}
 });

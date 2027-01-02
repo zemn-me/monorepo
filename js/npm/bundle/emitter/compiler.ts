@@ -12,6 +12,7 @@ import {
 	type Identifier,
 	isArrayBindingPattern,
 	isArrayLiteralExpression,
+	isArrayTypeNode,
 	isArrowFunction,
 	isAsExpression,
 	isAssertionExpression,
@@ -57,6 +58,7 @@ import {
 	isParameterDeclaration,
 	isParameterPropertyDeclaration,
 	isParenthesizedExpression,
+	isParenthesizedTypeNode,
 	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
@@ -707,22 +709,33 @@ function loopBinding(checker: Checker, binding: Identifier, element: Type) {
 	return item;
 }
 
-// Follow only written tuple positions. A reachable alias parameter exposes
-// the corresponding argument of each reachable application. Either can appear
-// first in a recursive alias, so queue arguments until the parameter is used.
-// Each syntax node is visited once, regardless of the number of instances.
-function tupleProjects(checker: Checker, root: Node, output: Type) {
-	const slots = new Set<Node>([root]);
-	const args = new Map<Node, Node[]>();
-	for (let slot of slots) {
+// Analyze each alias body once per supplied argument count. A default can
+// expose an earlier parameter for Row<T> but not for Row<T, string>. Sharing
+// the two applications would incorrectly mark that parameter as reachable.
+// Explicit arguments use the caller's bindings. Defaults use the alias's.
+function arrayProjects(checker: Checker, root: Node, output: Type) {
+	type Slot = [Node, Bindings];
+	type Bindings = Map<Node, Slot[]>;
+	const aliases = new Map<Node, Map<number, Bindings>>();
+	const slots: Slot[] = [[root, new Map()]];
+	for (const [node, bindings] of slots) {
+		let slot = node;
 		if (isNamedTupleMember(slot)) slot = slot.type;
 		if (
 			isTypeOperatorNode(slot) &&
 			slot.operator === SyntaxKind.ReadonlyKeyword
 		)
 			slot = slot.type;
+		if (isParenthesizedTypeNode(slot)) {
+			slots.push([slot.type, bindings]);
+			continue;
+		}
+		if (isArrayTypeNode(slot)) {
+			slots.push([slot.elementType, bindings]);
+			continue;
+		}
 		if (isTupleTypeNode(slot)) {
-			for (const child of slot.elements) slots.add(child);
+			for (const child of slot.elements) slots.push([child, bindings]);
 			continue;
 		}
 		if (!isTypeReferenceNode(slot)) continue;
@@ -732,22 +745,36 @@ function tupleProjects(checker: Checker, root: Node, output: Type) {
 		const decl = symbol?.declarations?.[0]?.resolve();
 		if (!decl) continue;
 		if (isTypeAliasDeclaration(decl)) {
-			slots.add(decl.type);
-			for (const [i, arg] of (slot.typeArguments ?? []).entries()) {
-				const param = decl.typeParameters?.[i];
-				if (!param) continue;
-				if (slots.has(param)) slots.add(arg);
-				else {
-					const pending = args.get(param) ?? [];
-					pending.push(arg);
-					args.set(param, pending);
+			const arity = slot.typeArguments?.length ?? 0;
+			const bodies = aliases.get(decl) ?? new Map<number, Bindings>();
+			let body = bodies.get(arity);
+			const params = decl.typeParameters ?? [];
+			if (!body) {
+				aliases.set(decl, bodies);
+				body = new Map();
+				bodies.set(arity, body);
+				slots.push([decl.type, body]);
+				for (const [i, param] of params.entries()) {
+					const value = i >= arity && param.defaultType;
+					body.set(param, value ? [[value, body]] : []);
 				}
 			}
+			for (const [i, arg] of (slot.typeArguments ?? []).entries()) {
+				const param = params[i];
+				if (!param) continue;
+				// A consumed parameter forwards later arguments immediately.
+				(body.get(param) ?? slots).push([arg, bindings]);
+			}
+		} else if (
+			isInterfaceDeclaration(decl) &&
+			slot.typeArguments?.length === 1 &&
+			checker.isArrayType(checker.getTypeAtLocation(slot))
+		) {
+			slots.push([slot.typeArguments[0]!, bindings]);
 		} else if (symbol && symbol.flags & SymbolFlags.TypeParameter) {
 			if (checker.getTypeAtLocation(slot).id === output.id) return true;
-			slots.add(decl);
-			for (const arg of args.get(decl) ?? []) slots.add(arg);
-			args.delete(decl);
+			for (const arg of bindings.get(decl) ?? []) slots.push(arg);
+			bindings.delete(decl);
 		}
 	}
 	return false;
@@ -778,11 +805,10 @@ function arrayProjection(
 	if (!checker.getTypeArguments(input).some(t => t.id === output.id)) {
 		const decl = params[0]!.declarations?.[0]?.resolve();
 		if (
-			!input.isTupleType() ||
 			!decl ||
 			!isParameterDeclaration(decl) ||
 			!decl.type ||
-			!tupleProjects(checker, decl.type, output)
+			!arrayProjects(checker, decl.type, output)
 		)
 			return false;
 	}
@@ -2675,16 +2701,33 @@ function typePrinter(
 		id: string,
 		edges: [
 			field: string,
-			readonlyArray: boolean,
+			layers: boolean[],
 			destination: number,
 			nullish: string[],
 		][],
 	];
+	const scalarSiblings = new Set<Node>();
 	const arrayGraphs = new Map<string, Links[]>();
 	const cycles: [owner: string | null, chain: Links[]][] = [];
 	// With an array argument a primitive guard always selects the
 	// same branch. The declared owners form a finite graph even
 	// when each application wraps the input in another array.
+	// Collect outermost first. recordInput checks for recursive aliases
+	// before we walk the finite path to the parameter.
+	function arrayLayers(arg: Type | undefined, input: Type) {
+		if (!arg) return;
+		const leaf = recordInput(arg, checker, true)?.input;
+		if (!leaf || ownerKey(leaf) !== ownerKey(input)) return;
+		const layers: boolean[] = [];
+		let type = arg;
+		while (type.id !== leaf.id) {
+			const shape = !type.isTupleType() && arrayShape(type);
+			if (!shape || !shape.element) return;
+			layers.push(shape.readonly);
+			type = shape.element;
+		}
+		return layers.length ? layers : undefined;
+	}
 	function arrayLink(value: Type, input: Type) {
 		const nullish = new Set<string>();
 		function single(type: Type) {
@@ -2710,21 +2753,13 @@ function typePrinter(
 		const args = result.isTypeReference()
 			? checker.getTypeArguments(result)
 			: result.getAliasTypeArguments();
-		const arg = args[0];
-		const shape = arg && !arg.isTupleType() && arrayShape(arg);
-		if (
-			args.length !== 1 ||
-			!shape ||
-			!shape.element?.isTypeParameter() ||
-			ownerKey(shape.element) !== ownerKey(input)
-		)
-			return;
+		const layers = args.length === 1 && arrayLayers(args[0], input);
+		if (!layers) return;
 		const symbol = result.getAliasSymbol();
 		const next = result.isTypeReference()
 			? result.getTarget()
 			: symbol && checker.getDeclaredTypeOfSymbol(symbol);
-		if (next?.isObjectType())
-			return { next, readonlyArray: shape.readonly, nullish };
+		if (next?.isObjectType()) return { next, layers, nullish };
 	}
 	function arrayCycle(
 		target: Type,
@@ -2742,6 +2777,7 @@ function typePrinter(
 			return todo.push([type, row]) - 1;
 		}
 		enqueue(target, layout);
+		const siblings: Node[] = [];
 		const nodes: { declare: (id: string) => void; edges: Links[1] }[] = [];
 		let entry: Links[1][number] | undefined;
 		for (const [current, row] of todo) {
@@ -2768,6 +2804,16 @@ function typePrinter(
 			for (const [i, prop] of fields.entries()) {
 				const link = arrayLink(types[i]!, input);
 				if (!link) {
+					const test = conditionalMember(types[i]!);
+					if (
+						test &&
+						scalar(test.getTrueType()) &&
+						scalar(test.getFalseType())
+					)
+						for (const decl of prop.declarations ?? []) {
+							const field = decl.resolve();
+							if (field) siblings.push(field);
+						}
 					other.push(prop);
 					continue;
 				}
@@ -2781,7 +2827,7 @@ function typePrinter(
 					recordName(prop);
 				const edge: Links[1][number] = [
 					recordKey(name),
-					link.readonlyArray,
+					link.layers,
 					enqueue(link.next, row?.member(prop.name)),
 					[...link.nullish],
 				];
@@ -2798,6 +2844,7 @@ function typePrinter(
 			});
 		}
 		if (!entry) return;
+		for (const field of siblings) scalarSiblings.add(field);
 		const cache = JSON.stringify([owner, nodes.map(n => n.edges)]);
 		let links = arrayGraphs.get(cache);
 		if (!links) {
@@ -2809,16 +2856,18 @@ function typePrinter(
 			cycles.push([null, links]);
 			arrayGraphs.set(cache, links);
 		}
-		const [, readonlyArray, to, nullish] = entry;
+		const [, layers, to, nullish] = entry;
+		const prefix = layers
+			.map(ro => (ro ? '!ReadonlyArray<' : '!Array<'))
+			.join('');
 		return union([
 			...nullish,
 			'!' +
 				links[to]![0] +
 				'<' +
-				(readonlyArray ? '!ReadonlyArray' : '!Array') +
-				'<' +
+				prefix +
 				rendered +
-				'>>',
+				'>'.repeat(layers.length + 1),
 		]);
 	}
 	function arrayBranch(
@@ -2886,9 +2935,9 @@ function typePrinter(
 			const [input] = value.isTypeReference()
 				? checker.getTypeArguments(value)
 				: value.getAliasTypeArguments();
-			const shape = input && !input.isTupleType() && arrayShape(input);
-			if (!shape || shape.element?.id !== param.id) return;
-			next.push([recordKey(name), shape.readonly, 0, []]);
+			const layers = arrayLayers(input, param);
+			if (!layers) return;
+			next.push([recordKey(name), layers, 0, []]);
 		}
 		if (!next.length) return;
 		const cache = JSON.stringify([owner, rows, next]);
@@ -4885,6 +4934,7 @@ function typePrinter(
 		},
 		alias,
 		projectedFields,
+		scalarSiblings,
 		growingCall,
 		templateRows,
 		owners,
@@ -5850,6 +5900,7 @@ async function annotate(
 		pathCall,
 		alias,
 		projectedFields,
+		scalarSiblings,
 		growingCall,
 		templateRows,
 		owners,
@@ -5963,6 +6014,28 @@ async function annotate(
 			);
 		});
 	}
+	// An extern accepting (Event) => void rejects a narrower listener.
+	// TS can select its input from the same key passed to the outer
+	// method. Cache this shape on the generic signature, never its result.
+	const indexedCallbacks = new Map<number, boolean>();
+	function indexedCallback(target: Signature) {
+		const known = indexedCallbacks.get(target.id);
+		if (known !== undefined) return known;
+		const keys = target.getTypeParameters();
+		const keyed = (input: Type) =>
+			input.isIndexedAccessType() &&
+			keys.some(p => p.id === input.getIndexType().id);
+		const inputs = checker.getTypeOfSymbol(target.getParameters());
+		const result = inputs.some(input =>
+			checker
+				.getSignaturesOfType(input, SignatureKind.Call)
+				.some(cb =>
+					checker.getTypeOfSymbol(cb.getParameters()).some(keyed)
+				)
+		);
+		indexedCallbacks.set(target.id, result);
+		return result;
+	}
 	// A structural record stores overloads as a union of functions.
 	// Project the selected method on the receiver so Closure can check
 	// its arguments without detaching this or breaking optional access.
@@ -6017,6 +6090,7 @@ async function annotate(
 			)
 				return 'result';
 			if (!target || !target.getTypeParameters().length) return false;
+			if (indexedCallback(target)) return true;
 			const returned = checker.getNonNullableType(
 				checker.getReturnTypeOfSignature(target)
 			);
@@ -7307,6 +7381,45 @@ async function annotate(
 		edits.push(...pending);
 		return true;
 	}
+	// Closure externs can mark a library collection nullable even when
+	// the readonly field itself is non-null (e.g. TouchEvent.touches).
+	// Check the declaration too: flow narrowing alone is insufficient.
+	function libraryCollection(access: PropertyAccessExpression, type: Type) {
+		const parent = access.parent;
+		if (
+			!(
+				isReturnStatement(parent) ||
+				isArrowFunction(parent) ||
+				isVariableDeclaration(parent) ||
+				(isCallExpression(parent) && parent.expression !== access)
+			)
+		)
+			return;
+		const value =
+			access.flags & NodeFlags.OptionalChain
+				? checker.getNonNullableType(type)
+				: type;
+		if (
+			!value.isClassOrInterface() ||
+			!checker.getIndexTypeOfType(value, IndexKind.Number)
+		)
+			return;
+		const symbol = checker.getSymbolAtLocation(access.name);
+		if (
+			!symbol ||
+			symbol.declarations?.length !== 1 ||
+			checker.getTypeOfSymbol(symbol).id !== value.id
+		)
+			return;
+		const decl = symbol.declarations[0]!.resolve();
+		if (
+			decl &&
+			isPropertySignatureDeclaration(decl) &&
+			decl.modifiers?.some(m => m.kind === SyntaxKind.ReadonlyKeyword) &&
+			registry.program.isSourceFileDefaultLibrary(decl.getSourceFile())
+		)
+			return value;
+	}
 	function asymmetricWrite(access: PropertyAccessExpression) {
 		const prop = checker.getSymbolAtLocation(access.name);
 		return (
@@ -7929,6 +8042,31 @@ async function annotate(
 				}
 			}
 		}
+		// A cycle binds its changing payload but prints a scalar sibling
+		// as the union of both outcomes. Recover the resolved branch only
+		// for completed reads, never at assignment targets or mid-chain.
+		if (
+			scalarSiblings.size &&
+			isPropertyAccessExpression(statement) &&
+			!(statement.flags & NodeFlags.OptionalChain) &&
+			(valueRead(statement) ||
+				(isPropertyAccessExpression(statement.parent) &&
+					statement.parent.expression === statement &&
+					canWrapAccess(statement))) &&
+			checker
+				.getSymbolAtLocation(statement.name)
+				?.declarations?.some(ref => {
+					const decl = ref.resolve();
+					return decl && scalarSiblings.has(decl);
+				})
+		) {
+			const type = scalar(checker.getTypeAtLocation(statement));
+			if (type && canCast(statement, true))
+				edits.push(
+					...castAt(statement.getStart(source), statement.end, type)
+				);
+		}
+		let collection: Type | undefined;
 		// An extracted method sees the subtype from its original receiver,
 		// even when later invoked through Function.call/apply/bind.
 		if (
@@ -7964,7 +8102,7 @@ async function annotate(
 					)
 						castGuard(statement, type, statement, templates);
 				}
-			}
+			} else collection = libraryCollection(statement, type);
 		}
 		// A callable's signature does not declare its properties. For
 		// indexed reads and members after ?.(), project the whole path
@@ -7972,7 +8110,9 @@ async function annotate(
 		if (
 			(isElementAccessExpression(statement) ||
 				(isPropertyAccessExpression(statement) &&
-					statement.expression.flags & NodeFlags.OptionalChain)) &&
+					(collection ||
+						statement.expression.flags &
+							NodeFlags.OptionalChain))) &&
 			canWrapAccess(statement)
 		) {
 			const base = statement.expression;
@@ -7984,7 +8124,7 @@ async function annotate(
 				: isIdentifier(statement.name)
 					? { name: statement.name }
 					: undefined;
-			if (field && growingCallable(type)) {
+			if (field && (collection || growingCallable(type))) {
 				const path = optionalTuplePath(base);
 				if (path && canCast(statement, true)) {
 					path.fields.unshift({
@@ -7995,7 +8135,7 @@ async function annotate(
 					const receiver = emittedExpression(path.expression);
 					const start = receiver.getStart(source);
 					const value = print(
-						checker.getTypeAtLocation(statement),
+						collection || checker.getTypeAtLocation(statement),
 						templates,
 						records?.fields(statement)
 					);
