@@ -2607,6 +2607,119 @@ function typePrinter(
 	// layer selects the same false branch. Bind that row to its changing
 	// payload so recursive reads retain their type at every step.
 	const growingRows = new Map<string, string>();
+	// With an array argument a primitive guard always selects the
+	// same branch. The declared owners form a finite graph even
+	// when each application wraps the input in another array.
+	function arrayCycle(
+		target: Type,
+		key: string,
+		owner: string,
+		rendered: string,
+		layout?: RecordLayout
+	) {
+		const nodes = new Map<
+			number,
+			{ rows: [string, string][]; edge: string; array: string }
+		>();
+		let current = target;
+		while (!nodes.has(current.id)) {
+			const params = current.isClassOrInterface()
+				? current.getTypeParameters()
+				: current.getAliasTypeArguments();
+			const input = params[0];
+			const test = readMember(current, key);
+			if (
+				params.length !== 1 ||
+				!input?.isTypeParameter() ||
+				!test?.isConditionalType() ||
+				!test.getCheckType().isTypeParameter() ||
+				ownerKey(test.getCheckType()) !== ownerKey(input) ||
+				!scalar(test.getExtendsType())
+			)
+				return;
+			const result = test.getFalseType();
+			const args = result.isTypeReference()
+				? checker.getTypeArguments(result)
+				: result.getAliasTypeArguments();
+			const arg = args[0];
+			const shape = arg && !arg.isTupleType() && arrayShape(arg);
+			if (
+				args.length !== 1 ||
+				!shape ||
+				!shape.element?.isTypeParameter() ||
+				ownerKey(shape.element) !== ownerKey(input)
+			)
+				return;
+			const symbol = result.getAliasSymbol();
+			const next = result.isTypeReference()
+				? result.getTarget()
+				: symbol && checker.getDeclaredTypeOfSymbol(symbol);
+			if (
+				!next ||
+				!next.isObjectType() ||
+				checker.getIndexInfosOfType(current).length ||
+				checker.getSignaturesOfType(current, SignatureKind.Call)
+					.length ||
+				checker.getSignaturesOfType(current, SignatureKind.Construct)
+					.length
+			)
+				return;
+			const props = checker.getPropertiesOfType(current);
+			const types = checker.getTypeOfSymbol(props);
+			const rows: [string, string][] = [];
+			let edge: string | undefined;
+			for (const [i, prop] of props.entries()) {
+				if (
+					prop.flags & SymbolFlags.Optional ||
+					!stringKey(current, prop)
+				)
+					return;
+				const name =
+					typed?.field(prop) ??
+					layout?.names?.get(prop.name) ??
+					literalName(prop) ??
+					recordName(prop);
+				if (prop.name === key) {
+					edge = name;
+					continue;
+				}
+				const value = types[i]!;
+				const field =
+					value.isTypeParameter() &&
+					ownerKey(value) === ownerKey(input)
+						? 'T'
+						: scalar(value);
+				if (!field) return;
+				rows.push([name, field]);
+			}
+			if (!edge) return;
+			nodes.set(current.id, {
+				rows,
+				edge,
+				array: shape.readonly ? '!ReadonlyArray' : '!Array',
+			});
+			current = next;
+			layout = layout?.member(key);
+		}
+		if (current.id !== target.id) return;
+		const chain = [...nodes.values()];
+		const cache = JSON.stringify([owner, chain]);
+		let start = growingRows.get(cache);
+		if (!start) {
+			const ids = chain.map(() => alias());
+			for (const [i, { rows, edge, array }] of chain.entries()) {
+				const next = ids[(i + 1) % ids.length]!;
+				record(
+					ids[i]!,
+					['T'],
+					[...rows, [edge, '!' + next + '<' + array + '<T>>']]
+				);
+			}
+			start = ids[1] ?? ids[0]!;
+			growingRows.set(cache, start);
+		}
+		return '!' + start + '<' + chain[0]!.array + '<' + rendered + '>>';
+	}
 	function arrayBranch(
 		target: Type,
 		key: MemberSlot,
@@ -2632,6 +2745,9 @@ function typePrinter(
 			ownerKey(param) !== ownerKey(parameters[0])
 		)
 			return;
+		const cycle = arrayCycle(target, key, owner, rendered, layout);
+		if (cycle) return cycle;
+		layout = layout?.member(key);
 		const branch = conditional.getFalseType();
 		if (
 			!branch.isObjectType() ||
@@ -3513,9 +3629,7 @@ function typePrinter(
 											id!,
 											actual[0]!,
 											args[0]!,
-											typeof key === 'string'
-												? layout?.member(key)
-												: undefined
+											layout
 										)
 									: undefined;
 							args.push(row ?? '?');
@@ -5716,27 +5830,31 @@ async function annotate(
 			);
 		});
 	}
-	// A structural record cannot bind a separate template for each
-	// overload. Restore a selected generic callback signature on its
-	// receiver, retaining the receiver and optional access at runtime.
+	// A structural record stores overloads as a union of functions.
+	// Project the selected method on the receiver so Closure can check
+	// its arguments without detaching this or breaking optional access.
 	function overloadedCallback(
 		call: CallExpression,
-		signatures: readonly Signature[]
+		signatures: readonly Signature[],
+		callee: Type
 	) {
 		const expr = call.expression;
-		if (
-			signatures.length < 2 ||
-			!isPropertyAccessExpression(expr) ||
-			!signatures.some(s => s.getTypeParameters().length)
-		)
+		if (signatures.length < 2 || !isPropertyAccessExpression(expr))
 			return false;
 		const receiver = checker.getNonNullableType(
 			checker.getTypeAtLocation(expr.expression)
 		);
+		if (libraryName(receiver)) return false;
+		if (
+			(call.flags & NodeFlags.OptionalChain ||
+				signatures.some(s => s.getThisParameter())) &&
+			!libraryName(callee)
+		)
+			return true;
 		if (
 			!receiver.isTypeReference() ||
 			!receiver.getTarget().isClassOrInterface() ||
-			libraryName(receiver) ||
+			!signatures.some(s => s.getTypeParameters().length) ||
 			!checker.getTypeArguments(receiver).length
 		)
 			return false;
@@ -6176,26 +6294,26 @@ async function annotate(
 	function narrowArguments(
 		path: NonNullable<ReturnType<typeof optionalTuplePath>>,
 		receiver: Identifier,
-		templates: readonly string[]
+		templates: readonly string[],
+		call?: CallExpression
 	) {
 		const root = checker.getTypeAtLocation(receiver);
 		const narrowed = checker.getNonNullableType(root);
 		if (root.id === narrowed.id) return;
-		for (const { field } of path.fields) {
-			if (!('call' in field)) continue;
-			const args = Array.from(field.call.arguments);
-			for (const arg of args)
-				if (isCallExpression(arg)) args.push(...arg.arguments);
-				else if (
-					isIdentifier(arg) &&
-					arg.text === receiver.text &&
-					!typedReads.has(arg) &&
-					checker.getTypeAtLocation(arg).id === narrowed.id
-				) {
-					typedReads.add(arg);
-					castGuard(arg, narrowed, arg, templates);
-				}
-		}
+		const args = Array.from(call?.arguments ?? []);
+		for (const { field } of path.fields)
+			if ('call' in field) args.push(...field.call.arguments);
+		for (const arg of args)
+			if (isCallExpression(arg)) args.push(...arg.arguments);
+			else if (
+				isIdentifier(arg) &&
+				arg.text === receiver.text &&
+				!typedReads.has(arg) &&
+				checker.getTypeAtLocation(arg).id === narrowed.id
+			) {
+				typedReads.add(arg);
+				castGuard(arg, narrowed, arg, templates);
+			}
 	}
 	function receiverView(
 		optionalPath: ReturnType<typeof optionalTuplePath>,
@@ -8145,9 +8263,14 @@ async function annotate(
 				isIdentifier(expr) &&
 				signatures.length > 1 &&
 				!libraryName(callee);
+			const overloadReceiver = overloadedCallback(
+				statement,
+				signatures,
+				callee
+			);
 			const specializePath =
 				indirect ||
-				overloadedCallback(statement, signatures) ||
+				overloadReceiver ||
 				signatures.some(growingCall) ||
 				!!(
 					fluent &&
@@ -8263,7 +8386,12 @@ async function annotate(
 						edits.push(...castAt(start, receiver.end, view));
 						// Closure sees a spread literal as Object. Keep its
 						// inferred fields when checking the specialized callback.
-						if (indirect || overloaded || spreadMember)
+						if (
+							indirect ||
+							overloaded ||
+							spreadMember ||
+							overloadReceiver
+						)
 							for (const arg of statement.arguments) {
 								const value = emittedExpression(arg);
 								const init = callbackSource(value);
@@ -8281,7 +8409,12 @@ async function annotate(
 								}
 							}
 						if (isIdentifier(receiver))
-							narrowArguments(path, receiver, templates);
+							narrowArguments(
+								path,
+								receiver,
+								templates,
+								overloadReceiver ? statement : undefined
+							);
 					}
 				}
 				return;

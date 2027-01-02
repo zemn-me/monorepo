@@ -505,10 +505,13 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 				const fixed = checker.getTypeAtLocation(field.type.trueType);
 				const next = checker.getTypeAtLocation(field.type.falseType);
 				const [constant] = recordArguments(fixed, checker);
-				const [array] = recordArguments(next, checker);
+				const [array, extra] = recordArguments(next, checker);
+				const destination = recordSymbol(next)?.id;
+				const fixedOwner = recordSymbol(fixed)?.id;
 				if (
-					recordSymbol(fixed)?.id !== symbol.id ||
-					recordSymbol(next)?.id !== symbol.id ||
+					destination === undefined ||
+					(fixedOwner !== destination && fixedOwner !== symbol.id) ||
+					extra ||
 					!constant ||
 					!(constant.flags & TypeFlags.Primitive) ||
 					constant.flags &
@@ -518,10 +521,27 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 					!input(checker.getTypeArguments(array)[0]!)
 				)
 					return;
+				// Follow the selected array branch before the fixed one. The
+				// next declaration can be a different owner in a mutual cycle.
+				let actual = next;
+				if (destination !== symbol.id) {
+					const selected =
+						name === undefined
+							? index
+							: checker.getTypeOfPropertyOfType(type, name);
+					if (!selected) return;
+					actual = checker.getNonNullableType(selected);
+					if (recordSymbol(actual)?.id !== destination) return;
+				}
 				edges.push(
 					{
+						next: actual,
+						id: destination,
+						links: [{ from: 0, grows: true }],
+					},
+					{
 						next: fixed,
-						id: symbol.id,
+						id: fixedOwner,
 						links: [
 							{
 								from: undefined,
@@ -529,11 +549,6 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 								constant: constant.id,
 							},
 						],
-					},
-					{
-						next,
-						id: symbol.id,
-						links: [{ from: 0, grows: true }],
 					}
 				);
 				continue;

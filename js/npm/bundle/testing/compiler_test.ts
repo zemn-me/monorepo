@@ -13641,6 +13641,70 @@ export function copy(f:()=>Fn<number>,v:{value:number}){const row={...v,extra:tr
 	}
 });
 
+test('overloaded methods retain explicit receivers and optional argument checks', async () => {
+	const file = join(dir, 'optional_methods.ts');
+	writeFileSync(
+		file,
+		`
+interface Reader {
+ offset:number
+ read(this:Reader,value:number):number
+ read(this:Reader,value:string):string
+ item(this:Reader,value:{offset:number}):number
+ item(this:Reader,value:string):string
+ maybe?:{(this:Reader,value:number):number;(this:Reader,value:string):string}
+}
+export function direct(x:Reader){return x.read(3)}
+export function optional(x?:Reader){return x?.read(4)}
+export function both(x?:Reader){return x?.maybe?.(5)}
+export function narrowed(x?:Reader){return x?.item(x)}
+export function copy(x:Reader){return x.item({...x,offset:8})}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/optional_methods.js'),
+			'utf8'
+		);
+		assert.match(js, /read: function\(this:[^\n]+,number\): number\}/);
+		assert.match(
+			js,
+			/maybe: \(function\(this:[^\n]+,number\): \(undefined\|number\)/
+		);
+		assert.match(js, /\?\.item\(\( \/\*\* @type/);
+		assert.match(js, /\.item\(\( \/\*\* @type/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const x = {
+			offset: 10,
+			read(n: number) {
+				return this.offset + n;
+			},
+			maybe(n: number) {
+				return this.offset + n;
+			},
+			item(y: { offset: number }) {
+				return this.offset + y.offset;
+			},
+		};
+		assert.deepEqual(
+			[
+				mod.direct(x),
+				mod.optional(x),
+				mod.optional(),
+				mod.both(x),
+				mod.both(),
+				mod.both({ ...x, maybe: undefined }),
+				mod.narrowed(x),
+				mod.copy(x),
+			],
+			[13, 14, undefined, 15, undefined, undefined, 20, 18]
+		);
+	}
+});
+
 test('instantiated factory results keep fresh callback templates across calls', async () => {
 	const path = join(dir, 'factory.ts');
 	writeFileSync(
@@ -18434,6 +18498,10 @@ export function probe(x:Box<Payload[]>){return x.next.value[0][0].publicField.to
 export function alias(x:Hold<Payload[]>){return x.next.value[0][0].publicField.toUpperCase()}
 type Finite<T>={value:T;next:T extends unknown[] ? string : Finite<T[]>}
 export function done(x:Finite<number>){return x.next.next}
+export function deep(x:Box<Payload[]>){return x.next.next.next.value[0][0][0][0].publicField}
+export function deeper(x:Hold<Payload[]>){return x.next.next.next.value[0][0][0][0].publicField}
+interface Frozen<T>{value:T;next:T extends boolean ? Frozen<string> : Frozen<readonly T[]>}
+export function frozen(x:Frozen<Payload[]>){return x.next.next.next.value[0][0][0][0].publicField}
 `
 	);
 	for (const mode of ['npm', 'remix'] as const) {
@@ -18444,16 +18512,74 @@ export function done(x:Finite<number>){return x.next.next}
 		);
 		for (const key of ['next', 'value', 'publicField'])
 			assert.ok(manifest.properties.includes(key), key);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.doesNotMatch(all, /\?/);
+		assert.match(all, /!ReadonlyArray<T>/);
 		assert.ok(js.includes('!Array<!Array<{publicField: string}>>'));
 		assert.ok(js.includes('next: {value: !Array<number>, next: string}'));
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
 		const box = { next: { value: [[{ publicField: 'ok' }]] } };
+		const nested = {
+			next: {
+				next: { next: { value: [[[[{ publicField: 'deep' }]]]] } },
+			},
+		};
+		for (const read of [mod.deep, mod.deeper, mod.frozen])
+			assert.equal(read(nested), 'deep');
 		assert.equal(mod.walk(box), box);
 		assert.equal(mod.probe(box), 'OK');
 		assert.equal(mod.alias(box), 'OK');
 		assert.equal(mod.done({ next: { next: 'end' } }), 'end');
+	}
+});
+
+test('mutual primitive guards follow the selected owner and preserve payload keys', async () => {
+	const file = join(dir, 'mutual_guards.ts');
+	writeFileSync(
+		file,
+		`
+type Payload = {publicField:string}
+interface Left<T>{value:T;next:T extends string? Right<number>:Right<T[]>}
+interface Right<T>{item:T;next:T extends string? Left<number>:Left<readonly T[]>}
+type Row<T>={value:T;next:T extends string? Row<number>:Col<T[]>}
+type Col<T>={item:T;next:T extends string? Col<number>:Row<readonly T[]>}
+export function read(x:Left<Payload[]>){return x.next.item[0][0].publicField.toUpperCase()}
+export function deep(x:Left<Payload[]>){return x.next.next.next.item[0][0][0][0].publicField}
+export function alias(x:Row<Payload[]>){return x.next.item[0][0].publicField.toUpperCase()}
+type Start<T>={next:T extends string? End<number>:End<T[]>}
+type End<T>={next:T extends unknown[]? string:Start<T[]>}
+export function finite(x:Start<number[]>){return x.next.next}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mutual_guards.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of ['next', 'value', 'item', 'publicField'])
+			assert.ok(manifest.properties.includes(key), key);
+		assert.doesNotMatch(
+			js + Object.values(manifest.definitions).join('\n'),
+			/\?/
+		);
+		assert.ok(js.includes('!Array<!Array<{publicField: string}>>'));
+		assert.ok(js.includes('@param {{next: {next: string}}}'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const box = {
+			next: {
+				item: [[{ publicField: 'ok' }]],
+				next: { next: { item: [[[[{ publicField: 'deep' }]]]] } },
+			},
+		};
+		assert.equal(mod.read(box), 'OK');
+		assert.equal(mod.alias(box), 'OK');
+		assert.equal(mod.deep(box), 'deep');
+		assert.equal(mod.finite({ next: { next: 'end' } }), 'end');
 	}
 });
 
