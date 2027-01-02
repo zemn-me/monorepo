@@ -159,8 +159,8 @@ importers:
         specifier: 4.18.1
         version: 4.18.1
       memoizee:
-        specifier: 0.4.18
-        version: 0.4.18
+        specifier: 0.4.19
+        version: 0.4.19
       npm:
         specifier: 12.2.3
         version: 12.2.3
@@ -6829,8 +6829,8 @@ packages:
   memoize-one@5.2.1:
     resolution: {integrity: sha512-zYiwtZUcYyXKo/np96AGZAckk+FWWsUdJ3cHGGmld7+AhvcWmQyGCYUh1hc4Q/pkOhb65dQR/pqCyK0cOaHz4Q==}
 
-  memoizee@0.4.18:
-    resolution: {integrity: sha512-WPNEawyhE1qKFYQ5u77p70DMQie9U5Fzo/wygjqDbHhDPl9mvRztq5vrjtUnSOSUTmuRIJ/zXoHC75xjSVxz+g==}
+  memoizee@0.4.19:
+    resolution: {integrity: sha512-CThOX0kz6LEjFsspzVTayB1dDoGmQnx7Gn5MI6FCbj+KZ0+uK9rubXS6rgQYCRqp6RWdLqEUcuWQqVQYO/5FAw==}
     engines: {node: '>=0.12'}
 
   merge-stream@2.0.0:
@@ -7508,6 +7508,7 @@ packages:
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
+    deprecated: openapi-typescript is in maintenance mode, and will not be getting any new updates or security fixes. please move to an alternative package.
     hasBin: true
     peerDependencies:
       typescript: ^5.x
@@ -16290,7 +16291,7 @@ snapshots:
 
   memoize-one@5.2.1: {}
 
-  memoizee@0.4.18:
+  memoizee@0.4.19:
     dependencies:
       d: 1.0.2
       es5-ext: 0.10.64
