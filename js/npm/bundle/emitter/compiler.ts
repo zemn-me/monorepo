@@ -1215,14 +1215,7 @@ function typePrinter(
 					'>'
 				);
 			}
-			const symbol = type.getSymbol();
-			const ref = symbol?.declarations?.some(h =>
-				/[/\\]lib\.[^/\\]+\.d\.ts$/.test(
-					h.resolve()?.getSourceFile().fileName ?? ''
-				)
-			)
-				? symbol.name
-				: undefined;
+			const ref = libraryName(type);
 			if (
 				ref &&
 				/^(?:(?:Uint|Int|Float|BigInt|BigUint)(?:8|16|32|64)(?:Clamped)?Array|DataView)$/.test(
@@ -1768,6 +1761,15 @@ function typePrinter(
 								scope,
 								fields,
 								parents +
+									iterationParents(
+										iterators(
+											own ??
+												checker.getPropertiesOfType(
+													target
+												)
+										),
+										scope
+									) +
 									indexParent(target, scope, undefined, slots)
 							);
 						});
@@ -1812,7 +1814,9 @@ function typePrinter(
 			const symbols = checker.getPropertiesOfType(type);
 			const indexed =
 				symbols.length && checker.getIndexInfosOfType(type).length;
+			const protocol = iterators(symbols);
 			const quoted =
+				protocol.length > 0 ||
 				indexed ||
 				symbols.some(
 					field =>
@@ -1832,7 +1836,9 @@ function typePrinter(
 				saved = extracting;
 			if (quoted) extracting = detached = true;
 			const fields = members(type, templates, layout, symbols);
-			const parent = indexed ? indexParent(type, templates, layout) : '';
+			const parent =
+				(indexed ? indexParent(type, templates, layout) : '') +
+				iterationParents(protocol, templates, layout);
 			detached = previous;
 			extracting = saved;
 			if (entry) delete entry.bind;
@@ -1922,6 +1928,79 @@ function typePrinter(
 			return '!Object';
 		}
 		return '?';
+	}
+	function libraryName(type: Type) {
+		const symbol = type.getSymbol();
+		return symbol?.declarations?.some(h =>
+			/[/\\]lib\.[^/\\]+\.d\.ts$/.test(
+				h.resolve()?.getSourceFile().fileName ?? ''
+			)
+		)
+			? symbol.name
+			: undefined;
+	}
+	// Symbol keys are absent from Closure records. Preserve the iterable
+	// contract alongside ordinary members, including a typed next method.
+	function iterators(fields: readonly TsSymbol[]) {
+		const bases: { name: string; args: readonly Type[] }[] = [];
+		for (const field of fields) {
+			if (
+				!field.name.startsWith('__@') ||
+				field.flags & SymbolFlags.Optional
+			)
+				continue;
+			const decl = field.declarations?.[0]?.resolve();
+			const key = decl && getNameOfDeclaration(decl);
+			if (!key || !isComputedPropertyName(key)) continue;
+			const name = libraryName(checker.getTypeAtLocation(key.expression));
+			if (name !== 'iterator' && name !== 'asyncIterator') continue;
+			const calls = checker.getSignaturesOfType(
+				checker.getTypeOfSymbol(field),
+				SignatureKind.Call
+			);
+			if (
+				calls.length !== 1 ||
+				calls[0]!.getTypeParameters().length ||
+				calls[0]!.getParameters().some(p => {
+					const node = p.declarations?.[0]?.resolve();
+					return (
+						!node ||
+						!isParameterDeclaration(node) ||
+						!checker.isOptionalParameter(node)
+					);
+				})
+			)
+				continue;
+			const result = checker.getReturnTypeOfSignature(calls[0]!);
+			if (!result.isTypeReference()) continue;
+			const iterator = libraryName(result);
+			const asynchronous = name === 'asyncIterator';
+			const supported = asynchronous
+				? /^(AsyncIterator(Object)?|AsyncIterableIterator|AsyncGenerator)$/
+				: /^(Iterator(Object)?|IterableIterator|Generator|ArrayIterator|MapIterator|SetIterator|StringIterator)$/;
+			if (!iterator || !supported.test(iterator)) continue;
+			bases.push({
+				name: asynchronous ? 'AsyncIterable' : 'Iterable',
+				args: checker.getTypeArguments(result),
+			});
+		}
+		return bases;
+	}
+	function iterationParents(
+		bases: ReturnType<typeof iterators>,
+		templates: readonly string[],
+		layout?: RecordLayout
+	) {
+		return bases
+			.map(({ name, args }) => {
+				const parameters = args.map((t, i) =>
+					print(t, templates, i === 0 ? layout?.element() : undefined)
+				);
+				return (
+					'@extends {' + name + '<' + parameters.join(', ') + '>} '
+				);
+			})
+			.join('');
 	}
 	// An inline record has no syntax for an index signature. IObject adds
 	// bracket access without dropping the stronger named properties.

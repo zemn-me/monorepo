@@ -13416,3 +13416,50 @@ test('array unions preserve the populated element when flatMap falls back to an 
 	assert.match(js, /@param \{\(!Array<\?>\|!Array<[^>]+>\)\} p/);
 	assert.match(js, /@return \{\(string\|!Array<\?>\)\}/);
 });
+
+test('records retain sync and async iteration alongside ordinary members', async () => {
+	const file = join(dir, 'protocols.ts');
+	writeFileSync(
+		file,
+		`
+interface Batch<T> extends Iterable<T> {readonly size:number}
+interface Messages extends AsyncIterable<string> {topic:string}
+interface Tree { [Symbol.iterator](): Iterator<Tree>; text: string }
+declare const iterator:unique symbol;
+interface Fake<T> { [iterator]():Iterator<T> }
+interface Maybe<T> { [Symbol.iterator]?():Iterator<T> }
+interface Requires<T> { [Symbol.iterator](limit:number):Iterator<T> }
+export function items<T>(xs:Batch<T>):T[]{return [...xs]}
+export async function first(xs:Messages){for await(const x of xs)return x;return ''}
+export function read(xs:IterableIterator<string,number,boolean>){return xs.next(true)}
+export function take(xs:AsyncIterableIterator<number>){return xs.next()}
+export function walk(xs:Tree){return [...xs]}
+export function other(x:Fake<string>,y:Maybe<number>,z:Requires<number>){return [x,y,z]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js =
+			readFileSync(join(dir, 'modules/protocols.js'), 'utf8') +
+			(mode === 'remix'
+				? Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n')
+				: '');
+		assert.match(
+			js,
+			/@extends \{Iterable<T, \?, \?>\}[^\n]*\n[^\n]*this\.size/
+		);
+		assert.match(js, /@extends \{AsyncIterable<string, \?, \?>\}/);
+		assert.match(js, /@extends \{Iterable<T, TReturn, TNext>\}/);
+		assert.match(js, /@extends \{AsyncIterable<T, TReturn, TNext>\}/);
+		assert.match(js, /function\(\.\.\.TNext\).*this\.next/);
+		assert.match(
+			js,
+			/@extends \{Iterable<!(__ccType\$\d+\$\d+), \?, \?>\}[^\n]*function \1\(/
+		);
+		assert.equal(js.match(/@extends \{Iterable<T, \?, \?>\}/g)?.length, 1);
+	}
+});
