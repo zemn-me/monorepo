@@ -12206,3 +12206,65 @@ test('primitive bounds preserve the independent template of returned callbacks',
 	);
 	assert.match(js, /@param \{string\} v\s*\* @return \{string\}/);
 });
+
+test('generic record overloads preserve fallback values only for matching optional signatures', async () => {
+	const js = await emit(`
+ interface Store<K,V>{
+   read<D>(key:K,other:D):V|D;
+   read(key:K):V|undefined;
+   first():V|undefined;
+   first<F>(fallback:F):V|F;
+   different(key:number):V|undefined;
+   different<D>(key:string,fallback:D):V|D;
+   incompatible(key:K):V|null;
+   incompatible<D>(key:K,fallback:D):V|D;
+ }
+ export function get(store:Store<string,number>){return store.read('k',false)}
+ `);
+	assert.match(
+		js,
+		/@template D @param \{K\} arg0 @param \{D=\} arg1 @return \{\((D\|V|V\|D)\)\} \*\/ __ccType\$\d+\$\d+\.prototype\.read/
+	);
+	assert.match(js, /@template F @param \{F=\} arg0 .*\.prototype\.first/);
+	assert.doesNotMatch(js, /\.prototype\.(different|incompatible)/);
+});
+
+test('omitted overload arguments use the checker result without breaking optional chains', async () => {
+	const path = join(dir, 'omitted.ts');
+	writeFileSync(
+		path,
+		`
+ interface Store<V> {
+    read<D>(name:string,fallback:D):V|D;
+    read(name:string):V|undefined;
+ }
+ export function get(store:Store<number>){
+    const result=store.read("a");
+    return [result,store.read("b",false)];
+ }
+ export function chained(store?: Store<number>){return store?.read("a")?.toFixed()}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([path], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/omitted.js'), 'utf8');
+		assert.match(
+			js,
+			/const result = \/\*\* @type \{\(undefined\|number\)\} \*\/ \(store\.read\("a"\)\)/
+		);
+		assert.match(js, /return \[result, store\.read\("b", false\)\]/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.chained(undefined), undefined);
+		const received: number[] = [];
+		const store = {
+			read(...args: unknown[]) {
+				received.push(args.length);
+				return args[1] ?? 17;
+			},
+		};
+		assert.deepEqual(mod.get(store), [17, false]);
+		assert.deepEqual(received, [1, 2]);
+	}
+});

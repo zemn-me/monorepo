@@ -69,6 +69,7 @@ import {
 	formatDiagnostics,
 	IndexKind,
 	type Program,
+	type Signature,
 	SignatureKind,
 	SymbolFlags,
 	type Symbol as TsSymbol,
@@ -102,6 +103,62 @@ function scalar(type: Type) {
 	if (type.flags & TypeFlags.Null) return 'null';
 	if (type.flags & TypeFlags.BigIntLike) return 'bigint';
 	if (type.flags & TypeFlags.ESSymbolLike) return 'symbol';
+}
+
+// An overload omitting a trailing template argument is the same
+// optional signature only if substituting undefined for that argument
+// reproduces the shorter overload's entire result union.
+function optionalOverload(checker: Checker, calls: readonly Signature[]) {
+	if (calls.length !== 2) return;
+	const [short, long] =
+		calls[0]!.getParameters().length < calls[1]!.getParameters().length
+			? [calls[0]!, calls[1]!]
+			: [calls[1]!, calls[0]!];
+	const prefix = short.getParameters(),
+		full = long.getParameters();
+	if (
+		full.length !== prefix.length + 1 ||
+		short.hasRestParameter ||
+		long.hasRestParameter ||
+		short.getThisParameter() ||
+		long.getThisParameter() ||
+		short.getTypeParameters().length
+	)
+		return;
+	const params = long.getTypeParameters();
+	if (params.length !== 1) return;
+	const local = params[0]!;
+	if (
+		checker.getTypeOfSymbol(full[prefix.length]!).id !== local.id ||
+		checker.getBaseConstraintOfType(local)
+	)
+		return;
+	for (const [i, p] of prefix.entries()) {
+		const other = full[i]!;
+		if (
+			checker.getTypeOfSymbol(p).id !==
+				checker.getTypeOfSymbol(other).id ||
+			(p.flags | other.flags) & SymbolFlags.Optional
+		)
+			return;
+	}
+	const result = checker.getReturnTypeOfSignature(long);
+	const omitted = checker.getReturnTypeOfSignature(short);
+	const types = result.isUnionType() ? result.getTypes() : [result];
+	const expected = omitted.isUnionType() ? omitted.getTypes() : [omitted];
+	if (
+		!types.some(t => t.id === local.id) ||
+		!expected.some(t => t.flags & TypeFlags.Undefined)
+	)
+		return;
+	const actual = new Set(
+		types
+			.filter(t => t.id !== local.id && !(t.flags & TypeFlags.Undefined))
+			.map(t => t.id)
+	);
+	const rest = expected.filter(t => !(t.flags & TypeFlags.Undefined));
+	if (actual.size === rest.length && rest.every(t => actual.has(t.id)))
+		return long;
 }
 
 // TypeScript can describe a cyclic graph even after inference has finished.
@@ -646,6 +703,9 @@ function typePrinter(
 				? calls
 				: checker.getSignaturesOfType(type, SignatureKind.Construct);
 			if (signatures.length) {
+				const optional = defining
+					? optionalOverload(checker, calls)
+					: undefined;
 				return union(
 					signatures.map(sig => {
 						const parameters = sig.getParameters();
@@ -732,7 +792,9 @@ function typePrinter(
 							);
 							if (
 								(!captured ||
-									(defining && calls.length === 1)) &&
+									(defining &&
+										(calls.length === 1 ||
+											sig === optional))) &&
 								!fields.includes('__ccProjection$') &&
 								// A recursive typeof signature overflows Closure's
 								// TypeValidator. Keep the cyclic edge structural.
@@ -741,6 +803,11 @@ function typePrinter(
 										entry.alias && words.has(entry.alias)
 								)
 							) {
+								if (
+									sig === optional &&
+									!params.at(-1)!.endsWith('=')
+								)
+									params[params.length - 1] += '=';
 								const args = params.map((_, i) => 'arg' + i);
 								const tags = [
 									'@template ' + names.join(', '),
@@ -752,7 +819,7 @@ function typePrinter(
 								];
 								if (self) tags.push('@this {' + self + '}');
 								const key = tags.join(' ');
-								if (captured) {
+								if (captured || sig === optional) {
 									// The method binds its own type variables and refers to
 									// the enclosing record's templates through its receiver.
 									methods.set(methodKey(type, templates), {
@@ -1759,6 +1826,50 @@ function annotate(
 			enclosing = templates;
 			statement.forEachChild(visit);
 			enclosing = previous;
+		}
+		// An omitted parameter gives Closure no argument from which to infer
+		// the fallback template. Preserve TS's resolved overload at this call.
+		// Parenthesizing a link inside an optional chain would end the chain.
+		if (
+			isCallExpression(statement) &&
+			!(
+				statement.flags & NodeFlags.OptionalChain &&
+				statement.parent.flags & NodeFlags.OptionalChain
+			) &&
+			!statement.arguments.some(isSpreadElement)
+		) {
+			const signature = optionalOverload(
+				checker,
+				checker.getSignaturesOfType(
+					checker.getTypeAtLocation(statement.expression),
+					SignatureKind.Call
+				)
+			);
+			if (
+				signature &&
+				statement.arguments.length + 1 ===
+					signature.getParameters().length
+			) {
+				const start = statement.getStart(source),
+					end = statement.end;
+				if (
+					!edits.some(
+						([a, b]) =>
+							(a <= start && start < b) || (a < end && end <= b)
+					)
+				) {
+					const result = print(
+						checker.getTypeAtLocation(statement),
+						templates,
+						records?.fields(statement)
+					);
+					if (result !== '?')
+						edits.push(
+							[start, start, '/** @type {' + result + '} */ ('],
+							[end, end, ')']
+						);
+				}
+			}
 		}
 		if (params)
 			for (const parameter of params) owners.delete(ownerKey(parameter));
