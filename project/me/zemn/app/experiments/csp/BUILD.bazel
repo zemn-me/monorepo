@@ -1,12 +1,79 @@
+load("@emsdk//emscripten_toolchain:wasm_rules.bzl", "wasm_cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "jest_test", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+# Generate the grammar with a host CLI even when the C target is built for wasm.
+genrule(
+    name = "tree_sitter_cli",
+    srcs = select({
+        "@bazel_tools//src/conditions:darwin_arm64": ["@tree_sitter_macos_arm64//file"],
+        "@bazel_tools//src/conditions:darwin_x86_64": ["@tree_sitter_macos_x64//file"],
+        "@bazel_tools//src/conditions:linux_aarch64": ["@tree_sitter_linux_arm64//file"],
+        "@bazel_tools//src/conditions:linux_x86_64": ["@tree_sitter_linux_x64//file"],
+    }),
+    outs = ["tree-sitter"],
+    cmd = "gzip -dc $< > $@ && chmod +x $@",
+    executable = True,
+)
+
+genrule(
+    name = "grammar",
+    srcs = ["grammar.json"],
+    outs = [
+        "parser.c",
+        "tree_sitter/parser.h",
+    ],
+    cmd = "$(execpath :tree_sitter_cli) generate --abi 15 --output $(RULEDIR) $<",
+    tools = [":tree_sitter_cli"],
+)
+
+cc_binary(
+    name = "tree-sitter-csp",
+    srcs = [":grammar"],
+    copts = ["-fPIC"],
+    features = ["-output_format_js"],
+    linkopts = [
+        "--oformat=wasm",
+        "-sSIDE_MODULE=2",
+        "-sEXPORTED_FUNCTIONS=_tree_sitter_csp",
+    ],
+    tags = ["manual"],
+)
+
+wasm_cc_binary(
+    name = "grammar_wasm",
+    cc_target = ":tree-sitter-csp",
+    outputs = ["tree-sitter-csp.wasm"],
+    threads = "off",
+)
+
+genrule(
+    name = "runtime_wasm",
+    srcs = ["//:node_modules/web-tree-sitter"],
+    outs = ["web-tree-sitter.wasm"],
+    cmd = "for pkg in $(locations //:node_modules/web-tree-sitter); do if [ -f $$pkg/web-tree-sitter.wasm ]; then cp $$pkg/web-tree-sitter.wasm $@; exit 0; fi; done; exit 1",
+)
+
+hashed_public_assets(
+    name = "syntax",
+    outs = ["syntax_assets.ts"],
+    assets = {
+        ":grammar_wasm": "grammarURL",
+        ":runtime_wasm": "runtimeURL",
+    },
+    public_dir = "sha256",
+)
 
 ts_project(
     name = "csp",
     srcs = [
         "page.tsx",
         "policy.ts",
+        "syntax.tsx",
+        ":syntax_generated",  # keep
     ],
     assets = glob(
         [
@@ -21,7 +88,9 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
+        "//:node_modules/web-tree-sitter",
         "//project/me/zemn/app/experiments:study_module_css",
+        "//ts/csp-diff",
     ],
 )
 
@@ -33,6 +102,7 @@ ts_project(
         ":csp",
         "//:node_modules/@jest/globals",
         "//:node_modules/@types/node",
+        "//ts/csp-diff",
     ],
 )
 
@@ -49,6 +119,7 @@ filegroup(
         "page.tsx",
         "policy.ts",
         "policy_test.ts",
+        "syntax.tsx",
     ],
     visibility = ["//:__subpackages__"],
 )

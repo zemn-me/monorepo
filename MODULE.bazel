@@ -904,6 +904,34 @@ http_archive(
 
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
+http_file(
+    name = "tree_sitter_linux_x64",
+    sha256 = "7e2749220beb2aa6cfdde777b71539bd6dfbbcaf6ad5ecf5c2fe19eeeabb2c6e",
+    # auto-integrity
+    urls = ["https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-linux-x64.gz"],
+)
+
+http_file(
+    name = "tree_sitter_linux_arm64",
+    sha256 = "e6f441fac912f570d5acb20102207d72ed7dd45ce4f14db6396e1a72efbbb1e5",
+    # auto-integrity
+    urls = ["https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-linux-arm64.gz"],
+)
+
+http_file(
+    name = "tree_sitter_macos_x64",
+    sha256 = "453ba0fee336703215130066b346b12912b15146bedb9fe16d72dbc02b2bdc10",
+    # auto-integrity
+    urls = ["https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-macos-x64.gz"],
+)
+
+http_file(
+    name = "tree_sitter_macos_arm64",
+    sha256 = "81bf1414c73c7256cf30bf4c82a9f962b1aee49fa610ff540c5459d02fffba28",
+    # auto-integrity
+    urls = ["https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-macos-arm64.gz"],
+)
+
 # renovate:
 # 	datasource=github-releases
 # 	versioning=semver

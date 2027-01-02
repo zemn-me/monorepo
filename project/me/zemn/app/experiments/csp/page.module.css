@@ -1,12 +1,15 @@
 .fields {
 	display: grid;
 	gap: 0.6rem;
+	min-width: 0;
 }
+
 .fields label {
 	display: grid;
 	gap: 0.25rem;
 }
-.fields :is(input, select, textarea) {
+
+.fields :is(input, select) {
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 44px;
@@ -14,29 +17,169 @@
 	font: inherit;
 	color: inherit;
 	background: var(--background-color);
-	border: 1px solid currentColor;
+	border: 1px solid currentcolor;
 }
-.fields textarea,
-.output {
-	font-family: monospace;
+
+.editor {
+	position: relative;
+	background: var(--background-color);
 }
-.scroll {
-	overflow: auto;
-}
-.scroll table {
+
+.editor :is(pre, textarea) {
+	box-sizing: border-box;
 	width: 100%;
-	border-collapse: collapse;
+	min-height: 6rem;
+	margin: 0;
+	padding: 0.75rem;
+	border: 1px solid transparent;
+	font:
+		1rem / 1.55 ui-monospace,
+		monospace;
+	font-variant-ligatures: none;
+	letter-spacing: normal;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 4;
+	scrollbar-gutter: stable;
 }
-.scroll :is(th, td) {
-	text-align: start;
-	vertical-align: top;
-	padding: 0.4rem;
-	border-bottom: 1px solid var(--line);
+
+.editor pre {
+	position: absolute;
+	inset: 0;
+	height: 100%;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
 }
-.scroll small {
+
+.editor textarea {
+	position: relative;
 	display: block;
+	resize: vertical;
+	color: inherit;
+	caret-color: var(--foreground-color);
+	background: transparent;
+	border-color: var(--muted);
+	scroll-margin-block: calc(var(--glade-bar-block-size, 4rem) + 0.5rem);
 }
+
+.editor pre + textarea {
+	-webkit-text-fill-color: transparent;
+}
+
+.editor textarea::selection {
+	-webkit-text-fill-color: var(--background-color);
+}
+
+.editor textarea::placeholder {
+	-webkit-text-fill-color: var(--muted);
+}
+
+@media (forced-colors: active) {
+	.editor pre {
+		display: none;
+	}
+	.editor pre + textarea {
+		-webkit-text-fill-color: currentColor;
+	}
+}
+
+.editor textarea:focus-visible,
+.fields select:focus-visible {
+	outline: 2px solid currentcolor;
+	outline-offset: 2px;
+}
+
+.tools {
+	border-top: 1px solid var(--line);
+	padding-block: 0.25rem;
+}
+
+.note {
+	font: var(--controls);
+	line-height: 1.5;
+	color: var(--muted);
+}
+
 .output {
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	column-gap: 0.5rem;
+}
+
+.toolbar h2 {
+	margin: 0;
+	font-size: clamp(1.25rem, 4vw, 1.5rem);
+}
+
+.toolbar label {
+	font: var(--controls);
+	font-weight: 600;
+}
+
+.toolbar h2 {
+	padding-block: 0.75rem;
+}
+
+.toolbar button {
+	font-size: 0.875rem;
+	text-decoration: underline;
+	text-underline-offset: 0.25em;
+}
+
+.expanded {
+	margin: 0 0 1rem;
+	padding: 0.8rem 1rem;
+	font-size: 1rem;
+	line-height: 1.55;
+	background: color-mix(in srgb, currentcolor 5%, transparent);
+	border-inline-start: 3px solid var(--foreground-color);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	user-select: all;
+}
+
+.expanded:focus-visible {
+	outline: 2px solid currentcolor;
+	outline-offset: 2px;
+}
+
+.expanded code {
+	font-family: ui-monospace, monospace;
+}
+
+:is(.editor, .expanded) [data-token] {
+	color: var(--foreground-color);
+}
+
+:is(.editor, .expanded)
+	:is([data-token='directive_name'], [data-token='header']) {
+	color: light-dark(#164b87, #98cafa);
+}
+
+:is(.editor, .expanded) [data-token='keyword'] {
+	color: light-dark(#823b72, #f3abd7);
+}
+
+:is(.editor, .expanded) :is([data-token='hash'], [data-token='nonce']) {
+	color: light-dark(#99450b, #ffbc80);
+}
+
+:is(.editor, .expanded) [data-token='scheme'] {
+	color: light-dark(#006852, #7ddcc0);
+}
+
+.expanded [data-token='directive_name'] {
+	font-weight: 600;
+}
+
+.note {
 	overflow-wrap: anywhere;
 }

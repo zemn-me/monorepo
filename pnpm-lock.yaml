@@ -266,6 +266,9 @@ importers:
       web-haptics:
         specifier: 0.0.6
         version: 0.0.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      web-tree-sitter:
+        specifier: 0.27.3
+        version: 0.27.3
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -9108,6 +9111,9 @@ packages:
   web-streams-polyfill@3.3.3:
     resolution: {integrity: sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==}
     engines: {node: '>= 8'}
+
+  web-tree-sitter@0.27.3:
+    resolution: {integrity: sha512-SBd9kag4k16bwomKQ/vMEEAZGsgJkIGaDErvOrCPgRM9W1pPe5C3YOnmQnvEWovAEGEVccm+qgdt3rWkD8Q0pA==}
 
   web-worker@1.5.0:
     resolution: {integrity: sha512-RiMReJrTAiA+mBjGONMnjVDP2u3p9R1vkcGz6gDIrOMT3oGuYwX2WRMYI9ipkphSuE5XKEhydbhNEJh4NY9mlw==}
@@ -18980,6 +18986,8 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   web-streams-polyfill@3.3.3: {}
+
+  web-tree-sitter@0.27.3: {}
 
   web-worker@1.5.0: {}
 

@@ -1,11 +1,6 @@
 import { expect, test } from '@jest/globals';
-
-import {
-	checkRequest,
-	effective,
-	minify,
-	parseHeaders,
-} from '#root/project/me/zemn/app/experiments/csp/policy.js';
+import { checkRequest } from '#root/project/me/zemn/app/experiments/csp/policy.js';
+import { effective, minify, parseHeaders } from '#root/ts/csp-diff/index.js';
 
 const origin = new URL('http://app.example');
 

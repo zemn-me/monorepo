@@ -200,6 +200,7 @@ export class Component extends Pulumi.ComponentResource {
 				'monorepo/js/npm/publish_/publish'
 			);
 			const publishTargets = [
+				['ts/csp-diff', 'csp_diff'],
 				['ts/do-sync', 'do_sync'],
 				['ts/down-under', 'down_under'],
 				['ts/down-under-react', 'down_under_react'],
