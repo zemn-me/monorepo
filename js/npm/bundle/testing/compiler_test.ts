@@ -12020,3 +12020,47 @@ test('Closure types retain templates under inference-only wrappers', async () =>
 	`);
 	assert.ok(js.includes('@param {T} fallback'), js);
 });
+
+test('Closure types project nested generic properties only with a proven conditional guard', async () => {
+	const js = await emit(`
+	type Payload<T> = T extends {meta:{value:unknown}} ? T['meta']['value'] : unknown
+	export function load<T extends {meta:{value:unknown}}>(obj:T):Payload<T>{return obj.meta.value as Payload<T>}
+	export function uncertain<U>(obj:U):Payload<U>{throw Error()}
+	export function read<T extends {field:number}>(obj:T):T["field"]{return obj.field}
+	`);
+	assert.ok(js.includes(':= propType("value", propType("meta", T)) =:'), js);
+	assert.ok(js.includes(':= propType("field", T) =:'), js);
+	assert.match(js, /@return \{\?\}\s*\*\/\s*export function uncertain/);
+});
+
+test('Closure types keep multiple projections in a returned generic callback', async () => {
+	const path = join(dir, 'projections.ts');
+	writeFileSync(
+		path,
+		`
+	export function make(){
+	 return <T extends {a:string,b:number}>(v:T):[T['a'],T['b']]=>[v.a,v.b]
+	}
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/projections.js'), 'utf8');
+	assert.match(js, /return \(\s*\/\*\*/);
+	assert.match(
+		js,
+		/propType\("a", T\) =:\s+\* @template .*propType\("b", T\) =:/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.make()({ a: 'x', b: 1 }), ['x', 1]);
+});
+
+test('Closure types distinguish optional callback arguments from required undefined unions', async () => {
+	const js = await emit(`
+	export function optional(f:(x:string,flag?:boolean)=>number){return f("a")}
+	export function required(f:(x:string,flag:boolean|undefined)=>number){return f("a",undefined)}
+	`);
+	assert.match(js, /function\(string,[^\n]*=\): number/);
+	assert.match(js, /function\(string,[^=\n]*\): number/);
+});

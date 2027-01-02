@@ -43,6 +43,7 @@ import {
 	isNumericLiteral,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
+	isParameterDeclaration,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertySignatureDeclaration,
@@ -117,6 +118,51 @@ function typePrinter(
 				? unique[0]!
 				: '(' + unique.join('|') + ')';
 	}
+	// Closure's type transformation language can project a property of a
+	// template argument at the call site. Register transformations on the
+	// function that owns the parameter, even when a nested callback uses it.
+	const owners = new Map<number, Map<string, string>>();
+	let projectionId = 0;
+	function projection(type: Type, templates: readonly string[]) {
+		if (defining || !templates.length || !owners.size) return;
+		let current = type;
+		if (current.isConditionalType()) {
+			const check = current.getCheckType();
+			if (
+				!owners.has(check.id) ||
+				!checker.isTypeAssignableTo(check, current.getExtendsType())
+			)
+				return;
+			current = current.getTrueType();
+		}
+		const path: string[] = [];
+		while (current.isIndexedAccessType()) {
+			const key = current.getIndexType();
+			if (
+				!key.isStringLiteralType() ||
+				!/^[\p{ID_Continue}$_-]+$/u.test(key.value)
+			)
+				return;
+			path.push(key.value);
+			current = current.getObjectType();
+		}
+		if (current.isSubstitutionType()) current = current.getBaseType();
+		const tags = owners.get(current.id);
+		const name = current.getSymbol()?.name;
+		if (!path.length || !tags || !name || !templates.includes(name)) return;
+		let expression = name;
+		for (const key of path.reverse())
+			expression =
+				'propType(' + JSON.stringify(key) + ', ' + expression + ')';
+		let symbol = tags.get(expression);
+		if (!symbol) {
+			do {
+				symbol = '__ccProjection$' + projectionId++;
+			} while (source.text.includes(symbol));
+			tags.set(expression, symbol);
+		}
+		return symbol;
+	}
 	function print(
 		type: Type,
 		templates: readonly string[],
@@ -161,9 +207,17 @@ function typePrinter(
 		active.delete(identity);
 		// Keep a shared graph for ambient records. Schema libraries often have
 		// thousands of paths to the same shape, including through unions.
-		const free = templates.filter(name =>
-			value.match(/[\p{ID_Continue}$\p{Join_Control}]+/gu)?.includes(name)
-		);
+		const free = templates.length
+			? [
+					...new Set(
+						value.match(/[\p{ID_Continue}$\p{Join_Control}]+/gu)
+					),
+				].filter(
+					name =>
+						templates.includes(name) ||
+						/^__ccProjection\$\d+$/.test(name)
+				)
+			: [];
 		if (entry.alias && free.length) {
 			const id = entry.alias;
 			// @typedef cannot bind a template. Recursive structural types can
@@ -264,6 +318,10 @@ function typePrinter(
 			type.getConstraint().flags & TypeFlags.Unknown
 		)
 			return nested(type.getBaseType(), layout);
+		if (type.isIndexedAccessType() || type.isConditionalType()) {
+			const projected = projection(type, templates);
+			if (projected) return projected;
+		}
 		if (type.flags & TypeFlags.Instantiable) {
 			const bound = checker.getBaseConstraintOfType(type);
 			return bound && bound.id !== type.id ? nested(bound, layout) : '?';
@@ -448,7 +506,17 @@ function typePrinter(
 							)
 								return rest(parameter, templates, row);
 							const t = nested(parameter, row);
-							return p.flags & SymbolFlags.Optional ? t + '=' : t;
+							const node = p.declarations?.[0]?.resolve();
+							const optional =
+								p.flags & SymbolFlags.Optional ||
+								(node &&
+									isParameterDeclaration(node) &&
+									(node.questionToken ||
+										(node.initializer &&
+											checker.isOptionalParameter(
+												node
+											))));
+							return optional ? t + '=' : t;
 						});
 						const receiver = sig.getThisParameter();
 						if (receiver)
@@ -662,6 +730,7 @@ function typePrinter(
 	}
 	return {
 		print,
+		owners,
 		rest,
 		finish() {
 			defining = true;
@@ -1189,7 +1258,7 @@ function annotate(
 	privateNames?: Set<string>,
 	boundary?: { eligible: Set<string>; blocked: Set<string> }
 ) {
-	const { print, rest, finish } = typePrinter(
+	const { print, owners, rest, finish } = typePrinter(
 		checker,
 		source,
 		typed,
@@ -1204,6 +1273,9 @@ function annotate(
 	let enclosing: readonly string[] = [];
 	function visit(statement: Node): void {
 		let templates = enclosing;
+		let projections: Map<string, string> | undefined;
+		let params: readonly Type[] | undefined;
+		let annotation: Edit | undefined;
 		if (
 			records &&
 			(isIdentifier(statement) || isStringLiteral(statement))
@@ -1318,6 +1390,10 @@ function annotate(
 			if (own.length) {
 				templates = [...new Set([...own, ...enclosing])];
 				tags.push(' * @template ' + own.join(', '));
+				projections = new Map();
+				params = (generic ?? signature).getTypeParameters();
+				for (const parameter of params)
+					owners.set(parameter.id, projections);
 			}
 			for (const [index, parameter] of statement.parameters.entries()) {
 				const name = isIdentifier(parameter.name)
@@ -1372,7 +1448,7 @@ function annotate(
 					parameter.name.getStart(source) === start;
 				if (wrap)
 					edits.push([parameter.name.end, parameter.name.end, ')']);
-				edits.push([
+				annotation = [
 					start,
 					start,
 					arrow || isFunctionExpression(statement)
@@ -1384,7 +1460,8 @@ function annotate(
 							'/**\n' +
 							tags.join('\n') +
 							'\n */\n',
-				]);
+				];
+				edits.push(annotation);
 			}
 		}
 		if (properties) {
@@ -1392,6 +1469,34 @@ function annotate(
 			enclosing = templates;
 			statement.forEachChild(visit);
 			enclosing = previous;
+		}
+		if (params) for (const parameter of params) owners.delete(parameter.id);
+		if (annotation && projections?.size) {
+			// Each type transformation consumes the rest of its JSDoc line.
+			// Keep a multiline comment inside parentheses so an enclosing
+			// return cannot be terminated by automatic semicolon insertion.
+			const inline =
+				isArrowFunction(statement) || isFunctionExpression(statement);
+			if (inline && projections.size > 1) {
+				annotation[2] = '(' + annotation[2];
+				edits.push([statement.end, statement.end, ')']);
+			}
+			const prefix = inline && projections.size === 1 ? ' ' : '\n * ';
+			const extra = [...projections]
+				.map(
+					([expression, name]) =>
+						prefix +
+						'@template ' +
+						name +
+						' := ' +
+						expression +
+						' =:'
+				)
+				.join('');
+			annotation[2] = annotation[2].replace(
+				/(\n? \*\/)/,
+				end => extra + end
+			);
 		}
 	}
 	source.forEachChild(visit);
